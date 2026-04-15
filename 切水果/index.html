@@ -1,0 +1,5568 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+  <title>Fruitwarp Ninja V2.5 — Galaxy & Mouse</title>
+  <style>
+    :root{
+      /* 深邃星空底色 */
+      --bg: #050510;
+      --hud: rgba(180, 240, 255, .92);
+      --line: rgba(180, 240, 255, .18);
+      --ok: rgba(110, 255, 220, .95);
+      --warn: rgba(255, 200, 120, .95);
+      --bad: rgba(255, 100, 100, .95);
+      --font: ui-monospace, "Menlo", monospace;
+    }
+
+    html, body {
+      height: 100%; margin: 0;
+      background: url('game_background.png') center/cover no-repeat;
+      overflow: hidden;
+      color: white; user-select: none; -webkit-user-select: none;
+      touch-action: none;
+      font-family: var(--font);
+    }
+
+    #stage { position: fixed; inset: 0; }
+    canvas#gl { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+
+    /* UI Layer */
+    #ui {
+      position: fixed; inset: 0; pointer-events: none;
+      display: flex; flex-direction: column; justify-content: space-between;
+      padding: 20px;
+      mix-blend-mode: screen;
+      z-index: 5;
+    }
+
+    /* Top Bar */
+    .top-bar { display: flex; justify-content: space-between; align-items: flex-start; }
+    .status-group { display: grid; gap: 8px; }
+    .pill {
+      background: rgba(10, 30, 40, 0.6);
+      border: 1px solid var(--line);
+      padding: 8px 16px; border-radius: 20px;
+      display: flex; align-items: center; gap: 8px;
+      font-size: 13px; text-transform: uppercase;
+      backdrop-filter: blur(4px);
+    }
+    .dot { width: 8px; height: 8px; border-radius: 50%; background: #555; box-shadow: 0 0 5px currentColor; }
+    .dot.ok { background: var(--ok); color: var(--ok); }
+    .dot.warn { background: var(--warn); color: var(--warn); }
+    .dot.bad { background: var(--bad); color: var(--bad); }
+
+    .score-group { text-align: right; }
+    .score-big { font-size: 32px; font-weight: bold; color: var(--ok); text-shadow: 0 0 10px rgba(110,255,220,0.3); }
+    .score-label { font-size: 12px; opacity: 0.7; }
+    .level-label { font-size: 14px; color: var(--warn); margin-top: 4px; font-weight: bold;}
+
+    /* Combo Display */
+    #comboDisplay {
+      position: absolute; top: 15%; left: 50%; transform: translateX(-50%);
+      text-align: center; opacity: 0; transition: opacity 0.2s, transform 0.3s cubic-bezier(0.175, 0.885, 0.32, 1.275), filter 0.3s;
+      pointer-events: none;
+      z-index: 100;
+    }
+    #comboDisplay.show {
+      opacity: 1;
+      transform: translateX(-50%) scale(1.3);
+      animation: comboPulse 0.5s ease-in-out;
+    }
+    #comboDisplay.combo-5 { filter: drop-shadow(0 0 10px #ffeb3b); }
+    #comboDisplay.combo-10 { filter: drop-shadow(0 0 15px #ff9800); }
+    #comboDisplay.combo-15 { filter: drop-shadow(0 0 20px #ff5722); }
+    #comboDisplay.combo-20 { filter: drop-shadow(0 0 25px #f44336); }
+    #comboCount {
+      font-size: 64px;
+      font-weight: 900;
+      color: #ffeb3b;
+      -webkit-text-stroke: 2px #b71c1c;
+      text-shadow: 4px 4px 0px rgba(0,0,0,0.5);
+      line-height: 1;
+    }
+    #comboLabel {
+      font-size: 16px;
+      font-weight: bold;
+      color: #fff;
+      letter-spacing: 2px;
+      text-shadow: 2px 2px 0px rgba(0,0,0,0.5);
+      margin-top: 4px;
+    }
+    @keyframes comboPulse {
+      0% { transform: translateX(-50%) scale(1); }
+      50% { transform: translateX(-50%) scale(1.5); }
+      100% { transform: translateX(-50%) scale(1.3); }
+    }
+    @keyframes comboGlow {
+      0% { filter: drop-shadow(0 0 10px #ffeb3b); }
+      50% { filter: drop-shadow(0 0 20px #ffeb3b); }
+      100% { filter: drop-shadow(0 0 10px #ffeb3b); }
+    }
+
+    /* Pet Container */
+    #petContainer {
+      position: absolute; bottom: 20px; right: 20px;
+      width: 100px; height: 100px;
+    }
+    canvas#petCanvas { width: 100%; height: 100%; image-rendering: pixelated; }
+    .pet-bubble {
+      position: absolute; top: -30px; right: 0;
+      background: white; color: black; padding: 4px 8px;
+      border-radius: 8px; font-size: 12px; font-weight: bold;
+      opacity: 0; transition: opacity 0.2s; pointer-events: none;
+      white-space: nowrap;
+    }
+    .pet-bubble.show { opacity: 1; transform: translateY(-5px); }
+
+    /* Camera Preview */
+    #camPreview {
+      position: absolute; top: 50%; left: 20px; transform: translateY(-50%);
+      width: 160px; height: 120px;
+      border: 1px solid var(--line); border-radius: 12px;
+      overflow: hidden; opacity: 0.6;
+      background: #000;
+      transition: opacity 0.3s;
+    }
+    #camPreview.hidden { opacity: 0; pointer-events: none; }
+    #camPreview video { width: 100%; height: 100%; object-fit: cover; transform: scaleX(-1); }
+    
+    /* Hidden class for overlays */
+    #loadingOverlay.hidden,
+    #countdownOverlay.hidden,
+    #settingsModal.hidden,
+    #practiceModal.hidden,
+    #bossModal.hidden,
+    #historyPanel.hidden,
+    #infoPanel.hidden {
+      display: none !important;
+    }
+
+    /* Screens */
+    #overlay, #gameOverScreen {
+      position: fixed; inset: 0; z-index: 10;
+      background: rgba(0,0,0,0.85);
+      backdrop-filter: blur(8px);
+      display: flex; flex-direction: column; align-items: center; justify-content: center;
+      gap: 20px;
+    }
+    #gameOverScreen { display: none; background: rgba(50,0,0,0.85); }
+
+    h1 { font-size: 32px; margin: 0; color: var(--ok); text-transform: uppercase; letter-spacing: 2px; }
+    h2 { font-size: 40px; margin: 0; color: var(--bad); }
+    p { max-width: 400px; text-align: center; line-height: 1.6; color: #ddd; font-size: 14px; }
+    
+    button.btn-primary {
+      background: var(--ok); color: #000; border: none;
+      padding: 12px 32px; font-size: 16px; font-weight: bold;
+      border-radius: 30px; cursor: pointer;
+      box-shadow: 0 0 20px rgba(110,255,220,0.4);
+      transition: all 0.3s ease;
+      font-family: var(--font);
+      position: relative;
+      overflow: hidden;
+    }
+    button.btn-primary:hover {
+      transform: translateY(-2px);
+      box-shadow: 0 0 30px rgba(110,255,220,0.6);
+      background: linear-gradient(135deg, var(--ok), #4dd0e1);
+    }
+    button.btn-primary:active {
+      transform: translateY(0) scale(0.95);
+    }
+    button.btn-primary:disabled {
+      opacity: 0.5; cursor: wait;
+      transform: none;
+      box-shadow: none;
+    }
+    button.btn-secondary {
+      background: transparent; color: var(--ok); border: 1px solid var(--ok);
+      padding: 8px 24px; font-size: 14px; border-radius: 30px; cursor: pointer;
+      margin-top: 10px; font-family: var(--font);
+      transition: all 0.3s ease;
+      position: relative;
+      overflow: hidden;
+    }
+    button.btn-secondary:hover {
+      background: rgba(110,255,220,0.1);
+      transform: translateY(-2px);
+      box-shadow: 0 0 20px rgba(110,255,220,0.3);
+    }
+    button.btn-secondary:active {
+      transform: translateY(0) scale(0.95);
+    }
+
+    .level-card {
+      background: rgba(255,255,255,0.1);
+      padding: 15px; border-radius: 12px;
+      width: 280px; margin-bottom: 10px;
+      transition: all 0.3s ease;
+      border: 1px solid rgba(255,255,255,0.1);
+      cursor: pointer;
+    }
+    .level-card:hover {
+      background: rgba(255,255,255,0.15);
+      transform: translateY(-3px);
+      box-shadow: 0 5px 20px rgba(0,0,0,0.2);
+      border-color: var(--ok);
+    }
+    .level-card h3 { margin: 0 0 5px 0; color: var(--warn); }
+    .level-card ul { margin: 0; padding-left: 20px; font-size: 13px; color: #ccc; }
+
+    /* New Menu Styles */
+    .menu-header-actions {
+      display: flex;
+      gap: 10px;
+      justify-content: center;
+      margin-top: 15px;
+    }
+
+    .btn-icon {
+      background: rgba(255,255,255,0.1);
+      border: 1px solid rgba(255,255,255,0.2);
+      color: #fff;
+      width: 40px;
+      height: 40px;
+      border-radius: 50%;
+      font-size: 18px;
+      cursor: pointer;
+      transition: all 0.3s ease;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .btn-icon:hover {
+      background: rgba(110,255,220,0.2);
+      border-color: var(--ok);
+      transform: scale(1.1);
+      box-shadow: 0 0 15px rgba(110,255,220,0.4);
+    }
+
+    .mode-grid {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 15px;
+      margin-bottom: 25px;
+    }
+
+    .mode-card {
+      background: linear-gradient(135deg, rgba(255,255,255,0.08), rgba(255,255,255,0.02));
+      padding: 20px;
+      border-radius: 16px;
+      border: 1px solid rgba(255,255,255,0.1);
+      backdrop-filter: blur(10px);
+      transition: all 0.4s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+      cursor: pointer;
+      text-align: center;
+      position: relative;
+      overflow: hidden;
+    }
+
+    .mode-card::before {
+      content: '';
+      position: absolute;
+      top: 0;
+      left: 0;
+      right: 0;
+      height: 3px;
+      background: linear-gradient(90deg, transparent, var(--ok), transparent);
+      opacity: 0;
+      transition: opacity 0.3s ease;
+    }
+
+    .mode-card:hover {
+      transform: translateY(-8px) scale(1.02);
+      box-shadow: 0 15px 40px rgba(110,255,220,0.2);
+      border-color: rgba(110,255,220,0.5);
+    }
+
+    .mode-card:hover::before {
+      opacity: 1;
+    }
+
+    .mode-card.selected {
+      border-color: var(--ok);
+      box-shadow: 0 0 20px rgba(110,255,220,0.4);
+      background: linear-gradient(135deg, rgba(110,255,220,0.1), rgba(110,255,220,0.05));
+    }
+
+    .mode-icon {
+      font-size: 48px;
+      margin-bottom: 10px;
+      filter: drop-shadow(0 0 10px rgba(255,255,255,0.3));
+    }
+
+    .mode-title {
+      font-size: 18px;
+      font-weight: bold;
+      color: #fff;
+      margin-bottom: 5px;
+      text-shadow: 0 0 10px rgba(255,255,255,0.3);
+    }
+
+    .mode-desc {
+      font-size: 12px;
+      color: rgba(255,255,255,0.7);
+      margin-bottom: 15px;
+    }
+
+    .mode-difficulty {
+      display: flex;
+      gap: 5px;
+      justify-content: center;
+      flex-wrap: wrap;
+    }
+
+    .diff-btn {
+      background: rgba(255,255,255,0.1);
+      border: 1px solid rgba(255,255,255,0.2);
+      color: rgba(255,255,255,0.8);
+      padding: 6px 12px;
+      border-radius: 15px;
+      font-size: 11px;
+      cursor: pointer;
+      transition: all 0.3s ease;
+      font-family: var(--font);
+    }
+
+    .diff-btn:hover {
+      background: rgba(255,255,255,0.2);
+      transform: scale(1.05);
+    }
+
+    .diff-btn.active {
+      background: var(--ok);
+      color: #000;
+      border-color: var(--ok);
+      font-weight: bold;
+      box-shadow: 0 0 10px rgba(110,255,220,0.5);
+    }
+
+    .control-section {
+      background: rgba(255,255,255,0.05);
+      padding: 20px;
+      border-radius: 16px;
+      border: 1px solid rgba(255,255,255,0.1);
+      margin-bottom: 25px;
+    }
+
+    .control-title {
+      font-size: 14px;
+      color: rgba(255,255,255,0.9);
+      margin-bottom: 15px;
+      text-align: center;
+      font-weight: bold;
+      text-transform: uppercase;
+      letter-spacing: 1px;
+    }
+
+    .control-options {
+      display: flex;
+      gap: 15px;
+      justify-content: center;
+      margin-bottom: 15px;
+    }
+
+    .control-btn {
+      background: rgba(255,255,255,0.1);
+      border: 2px solid rgba(255,255,255,0.2);
+      color: #fff;
+      padding: 15px 25px;
+      border-radius: 12px;
+      cursor: pointer;
+      transition: all 0.3s ease;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 8px;
+      font-family: var(--font);
+      min-width: 120px;
+    }
+
+    .control-btn:hover {
+      background: rgba(255,255,255,0.15);
+      transform: translateY(-3px);
+      box-shadow: 0 8px 20px rgba(0,0,0,0.3);
+    }
+
+    .control-btn.active {
+      border-color: var(--ok);
+      background: rgba(110,255,220,0.15);
+      box-shadow: 0 0 20px rgba(110,255,220,0.3);
+    }
+
+    .control-icon {
+      font-size: 32px;
+    }
+
+    .control-label {
+      font-size: 14px;
+      font-weight: bold;
+    }
+
+    .control-tip {
+      text-align: center;
+      font-size: 12px;
+      color: rgba(255,255,255,0.6);
+      font-style: italic;
+    }
+
+    .menu-footer {
+      text-align: center;
+    }
+
+    .btn-large {
+      padding: 18px 60px;
+      font-size: 20px;
+      letter-spacing: 2px;
+      display: inline-flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .btn-large .btn-text {
+      font-weight: bold;
+    }
+
+    .btn-large .btn-icon {
+      font-size: 24px;
+    }
+
+    .panel {
+      position: fixed;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      background: rgba(20, 30, 50, 0.98);
+      border-radius: 20px;
+      padding: 30px;
+      max-width: 500px;
+      width: 90%;
+      max-height: 80vh;
+      overflow-y: auto;
+      box-shadow: 0 0 60px rgba(0,0,0,0.8);
+      border: 1px solid rgba(110,255,220,0.3);
+      z-index: 100;
+      animation: panelSlideIn 0.3s ease-out;
+    }
+
+    @keyframes panelSlideIn {
+      from {
+        opacity: 0;
+        transform: translate(-50%, -50%) scale(0.9);
+      }
+      to {
+        opacity: 1;
+        transform: translate(-50%, -50%) scale(1);
+      }
+    }
+
+    .panel-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 20px;
+      padding-bottom: 15px;
+      border-bottom: 1px solid rgba(255,255,255,0.1);
+    }
+
+    .panel-header h2 {
+      font-size: 24px;
+      margin: 0;
+      color: var(--ok);
+      text-shadow: 0 0 15px rgba(110,255,220,0.5);
+    }
+
+    .btn-close {
+      background: none;
+      border: none;
+      color: rgba(255,255,255,0.6);
+      font-size: 32px;
+      cursor: pointer;
+      transition: all 0.3s ease;
+      line-height: 1;
+    }
+
+    .btn-close:hover {
+      color: #fff;
+      transform: scale(1.1);
+    }
+
+    .panel-content {
+      color: rgba(255,255,255,0.9);
+    }
+
+    .info-section {
+      margin-bottom: 20px;
+      padding: 15px;
+      background: rgba(255,255,255,0.05);
+      border-radius: 12px;
+      border: 1px solid rgba(255,255,255,0.1);
+    }
+
+    .info-section h3 {
+      font-size: 16px;
+      margin: 0 0 10px 0;
+      color: var(--ok);
+    }
+
+    .info-section ul {
+      margin: 0;
+      padding-left: 20px;
+      font-size: 13px;
+      line-height: 1.8;
+    }
+
+    .info-section li {
+      margin-bottom: 5px;
+    }
+
+    /* Menu Container */
+    .menu-container {
+      background: rgba(0,0,0,0.6);
+      backdrop-filter: blur(10px);
+      padding: 40px;
+      border-radius: 20px;
+      border: 1px solid rgba(110,255,220,0.2);
+      box-shadow: 0 0 40px rgba(0,0,0,0.3);
+      transition: all 0.5s ease;
+      max-width: 500px;
+      width: 90%;
+    }
+    .menu-container:hover {
+      box-shadow: 0 0 50px rgba(110,255,220,0.2);
+      border-color: var(--ok);
+    }
+    .menu-header {
+      text-align: center;
+      margin-bottom: 30px;
+      transition: all 0.3s ease;
+    }
+    .menu-header h1 {
+      font-size: 36px;
+      margin: 0;
+      color: var(--ok);
+      text-transform: uppercase;
+      letter-spacing: 3px;
+      text-shadow: 0 0 20px rgba(110,255,220,0.5);
+      animation: glow 2s ease-in-out infinite alternate;
+    }
+    @keyframes glow {
+      from { text-shadow: 0 0 20px rgba(110,255,220,0.5); }
+      to { text-shadow: 0 0 30px rgba(110,255,220,0.8), 0 0 40px rgba(110,255,220,0.4); }
+    }
+    
+    /* Combo Display Animation */
+    #comboDisplay {
+      position: absolute; top: 20%; left: 50%; transform: translateX(-50%);
+      text-align: center;
+      pointer-events: none;
+      opacity: 0;
+      transform: translateX(-50%) scale(0.8);
+      transition: all 0.3s cubic-bezier(0.68, -0.55, 0.265, 1.55);
+    }
+    #comboDisplay.show {
+      opacity: 1;
+      transform: translateX(-50%) scale(1);
+    }
+    #comboCount {
+      font-size: 80px; font-weight: 900; color: #fff;
+      text-shadow: 0 0 20px rgba(255,255,255,0.5);
+      line-height: 1;
+    }
+    #comboLabel {
+      font-size: 24px; font-weight: bold; color: #ffeb3b;
+      text-shadow: 0 0 15px rgba(255,235,59,0.7);
+      margin-top: 5px;
+    }
+    /* Combo level styles */
+    #comboDisplay.combo-5 #comboCount {
+      color: #ffff00;
+      text-shadow: 0 0 20px rgba(255,255,0,0.8);
+    }
+    #comboDisplay.combo-10 #comboCount {
+      color: #ffaa00;
+      text-shadow: 0 0 20px rgba(255,170,0,0.8);
+      animation: comboPulse 0.5s ease-in-out infinite;
+    }
+    #comboDisplay.combo-15 #comboCount {
+      color: #ff5500;
+      text-shadow: 0 0 20px rgba(255,85,0,0.8);
+      animation: comboPulse 0.4s ease-in-out infinite;
+    }
+    #comboDisplay.combo-20 #comboCount {
+      color: #ff0000;
+      text-shadow: 0 0 20px rgba(255,0,0,0.8);
+      animation: comboPulse 0.3s ease-in-out infinite;
+    }
+    @keyframes comboPulse {
+      0%, 100% { transform: scale(1); }
+      50% { transform: scale(1.1); }
+    }
+    
+    /* Settings Modal */
+    #settingsModal {
+      position: fixed;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: 100%;
+      background: rgba(0, 0, 0, 0.8);
+      backdrop-filter: blur(10px);
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      z-index: 1000;
+      opacity: 0;
+      visibility: hidden;
+      transition: all 0.3s ease;
+    }
+    #settingsModal.show {
+      opacity: 1;
+      visibility: visible;
+    }
+    #settingsModal.hidden {
+      display: none !important;
+    }
+    .settings-content {
+      background: rgba(20, 20, 20, 0.9);
+      padding: 30px;
+      border-radius: 15px;
+      border: 1px solid rgba(110, 255, 220, 0.2);
+      max-width: 500px;
+      width: 90%;
+      max-height: 80vh;
+      overflow-y: auto;
+      box-shadow: 0 0 40px rgba(0, 0, 0, 0.5);
+      transform: scale(0.9);
+      transition: all 0.3s ease;
+    }
+    #settingsModal.show .settings-content {
+      transform: scale(1);
+    }
+    .settings-content h2 {
+      color: var(--ok);
+      margin-top: 0;
+      text-align: center;
+      margin-bottom: 20px;
+    }
+    .settings-group {
+      margin-bottom: 20px;
+      transition: all 0.2s ease;
+    }
+    .settings-group label {
+      display: block;
+      margin-bottom: 8px;
+      color: #ddd;
+      font-weight: bold;
+    }
+    .settings-group input[type="range"] {
+      width: 100%;
+      height: 6px;
+      border-radius: 3px;
+      background: rgba(255, 255, 255, 0.2);
+      outline: none;
+      -webkit-appearance: none;
+      transition: all 0.3s ease;
+    }
+    .settings-group input[type="range"]:hover {
+      background: rgba(255, 255, 255, 0.3);
+    }
+    .settings-group input[type="range"]::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 18px;
+      height: 18px;
+      border-radius: 50%;
+      background: var(--ok);
+      cursor: pointer;
+      box-shadow: 0 0 10px rgba(110, 255, 220, 0.5);
+      transition: all 0.3s ease;
+    }
+    .settings-group input[type="range"]::-webkit-slider-thumb:hover {
+      transform: scale(1.2);
+      box-shadow: 0 0 15px rgba(110, 255, 220, 0.8);
+    }
+    .settings-group select {
+      width: 100%;
+      padding: 8px 12px;
+      border-radius: 6px;
+      background: rgba(255, 255, 255, 0.1);
+      border: 1px solid rgba(255, 255, 255, 0.2);
+      color: #fff;
+      font-family: var(--font);
+      cursor: pointer;
+      transition: all 0.3s ease;
+    }
+    .settings-group select:hover {
+      background: rgba(255, 255, 255, 0.15);
+      border-color: var(--ok);
+    }
+    .settings-group input[type="checkbox"] {
+      width: 16px;
+      height: 16px;
+      cursor: pointer;
+      accent-color: var(--ok);
+    }
+    .settings-actions {
+      display: flex;
+      justify-content: space-between;
+      margin-top: 30px;
+      gap: 10px;
+    }
+    .settings-actions button {
+      flex: 1;
+    }
+
+    /* Shake animation */
+    @keyframes shake-light {
+      0% { transform: translate(1px, 1px) rotate(0deg); }
+      10% { transform: translate(-1px, -1px) rotate(-0.5deg); }
+      20% { transform: translate(-1px, 0px) rotate(0.5deg); }
+      30% { transform: translate(1px, 1px) rotate(0deg); }
+      40% { transform: translate(1px, -1px) rotate(0.5deg); }
+      50% { transform: translate(-1px, 1px) rotate(-0.5deg); }
+      60% { transform: translate(-1px, 1px) rotate(0deg); }
+      70% { transform: translate(1px, 1px) rotate(-0.5deg); }
+      80% { transform: translate(-1px, -1px) rotate(0.5deg); }
+      90% { transform: translate(1px, 1px) rotate(0deg); }
+      100% { transform: translate(1px, -1px) rotate(-0.5deg); }
+    }
+    @keyframes shake-medium {
+      0% { transform: translate(2px, 2px) rotate(0deg); }
+      10% { transform: translate(-2px, -3px) rotate(-1deg); }
+      20% { transform: translate(-4px, 0px) rotate(1deg); }
+      30% { transform: translate(4px, 3px) rotate(0deg); }
+      40% { transform: translate(2px, -2px) rotate(1deg); }
+      50% { transform: translate(-2px, 3px) rotate(-1deg); }
+      60% { transform: translate(-4px, 2px) rotate(0deg); }
+      70% { transform: translate(4px, 2px) rotate(-1deg); }
+      80% { transform: translate(-2px, -2px) rotate(1deg); }
+      90% { transform: translate(2px, 3px) rotate(0deg); }
+      100% { transform: translate(2px, -3px) rotate(-1deg); }
+    }
+    @keyframes shake-strong {
+      0% { transform: translate(4px, 4px) rotate(0deg); }
+      10% { transform: translate(-4px, -6px) rotate(-2deg); }
+      20% { transform: translate(-8px, 0px) rotate(2deg); }
+      30% { transform: translate(8px, 6px) rotate(0deg); }
+      40% { transform: translate(4px, -4px) rotate(2deg); }
+      50% { transform: translate(-4px, 6px) rotate(-2deg); }
+      60% { transform: translate(-8px, 4px) rotate(0deg); }
+      70% { transform: translate(8px, 4px) rotate(-2deg); }
+      80% { transform: translate(-4px, -4px) rotate(2deg); }
+      90% { transform: translate(4px, 6px) rotate(0deg); }
+      100% { transform: translate(4px, -6px) rotate(-2deg); }
+    }
+    .shaking-light { animation: shake-light 0.4s; }
+    .shaking-medium { animation: shake-medium 0.5s; }
+    .shaking-strong { animation: shake-strong 0.6s; }
+    
+    /* Loading Animation */
+    #loadingOverlay {
+      position: fixed;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: 100%;
+      background: rgba(0, 0, 0, 0.8);
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      align-items: center;
+      z-index: 1000;
+    }
+    .loading-spinner {
+      width: 60px;
+      height: 60px;
+      border: 5px solid rgba(110, 255, 220, 0.3);
+      border-radius: 50%;
+      border-top-color: var(--ok);
+      animation: spin 1s ease-in-out infinite;
+      margin-bottom: 20px;
+    }
+    @keyframes spin {
+      to { transform: rotate(360deg); }
+    }
+    #loadingText {
+      color: white;
+      font-size: 18px;
+      font-weight: bold;
+      text-shadow: 0 0 10px rgba(110, 255, 220, 0.5);
+      animation: pulse 1.5s ease-in-out infinite;
+    }
+    @keyframes pulse {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.7; }
+    }
+    
+    /* Countdown Animation */
+    #countdownOverlay {
+      position: fixed;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: 100%;
+      background: rgba(0, 0, 0, 0.6);
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      align-items: center;
+      z-index: 999;
+    }
+    #countdownNumber {
+      font-size: 120px;
+      font-weight: 900;
+      color: var(--ok);
+      text-shadow: 0 0 30px rgba(110, 255, 220, 0.8);
+      animation: countdownScale 1s ease-in-out infinite;
+    }
+    #countdownText {
+      font-size: 24px;
+      font-weight: bold;
+      color: white;
+      margin-top: 20px;
+      text-shadow: 0 0 15px rgba(110, 255, 220, 0.5);
+    }
+    @keyframes countdownScale {
+      0% { transform: scale(1); }
+      50% { transform: scale(1.2); }
+      100% { transform: scale(1); }
+    }
+    
+    /* Connecting States */
+    .connecting {
+      animation: connectingPulse 2s ease-in-out infinite;
+    }
+    @keyframes connectingPulse {
+      0%, 100% { border-color: rgba(110, 255, 220, 0.5); }
+      50% { border-color: var(--ok); }
+    }
+    
+    /* Main Menu Layout Improvements */
+    #overlay {
+      padding: 2rem;
+      overflow-y: auto;
+      max-height: 100vh;
+    }
+    
+    .menu-container {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 1.5rem;
+      max-width: 800px;
+      width: 100%;
+    }
+    
+    .menu-header {
+      text-align: center;
+      margin-bottom: 1rem;
+    }
+    
+    .menu-content {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+      gap: 1.5rem;
+      width: 100%;
+    }
+    
+    .menu-actions {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 1rem;
+      width: 100%;
+      margin-top: 1rem;
+    }
+    
+    .menu-row {
+      display: flex;
+      gap: 1rem;
+      justify-content: center;
+      flex-wrap: wrap;
+      width: 100%;
+    }
+    @keyframes fadeIn {
+      from {
+        opacity: 0;
+        transform: scale(0.95);
+      }
+      to {
+        opacity: 1;
+        transform: scale(1);
+      }
+    }
+    
+    /* Responsive Design */
+    @media (max-width: 768px) {
+      #overlay {
+        padding: 1rem;
+      }
+      
+      #overlay h1 {
+        font-size: 2rem !important;
+        margin-bottom: 1rem !important;
+      }
+      
+      h3 {
+        font-size: 1.1rem;
+      }
+      
+      .level-card {
+        padding: 1rem;
+        margin-bottom: 1rem;
+      }
+      
+      .level-card ul {
+        font-size: 0.9rem;
+        padding-left: 1.2rem;
+      }
+      
+      .btn-primary {
+        padding: 10px 24px;
+        font-size: 14px;
+      }
+      
+      .btn-secondary {
+        padding: 8px 16px;
+        font-size: 12px;
+      }
+      
+      #historyContent {
+        max-height: 200px;
+      }
+      
+      /* New menu responsive styles */
+      .mode-grid {
+        grid-template-columns: 1fr;
+        gap: 12px;
+      }
+      
+      .mode-card {
+        padding: 15px;
+      }
+      
+      .mode-icon {
+        font-size: 36px;
+      }
+      
+      .mode-title {
+        font-size: 16px;
+      }
+      
+      .mode-desc {
+        font-size: 11px;
+      }
+      
+      .diff-btn {
+        padding: 5px 10px;
+        font-size: 10px;
+      }
+      
+      .control-options {
+        flex-direction: column;
+        gap: 10px;
+      }
+      
+      .control-btn {
+        padding: 12px 20px;
+        min-width: auto;
+        width: 100%;
+      }
+      
+      .control-icon {
+        font-size: 28px;
+      }
+      
+      .control-label {
+        font-size: 13px;
+      }
+      
+      .btn-large {
+        padding: 15px 40px;
+        font-size: 18px;
+        width: 100%;
+      }
+      
+      .panel {
+        padding: 20px;
+        max-height: 85vh;
+      }
+      
+      .panel-header h2 {
+        font-size: 20px;
+      }
+      
+      .info-section {
+        padding: 12px;
+      }
+      
+      .info-section h3 {
+        font-size: 14px;
+      }
+      
+      .info-section ul {
+        font-size: 12px;
+      }
+    }
+    
+    @media (max-width: 480px) {
+      #overlay h1 {
+        font-size: 1.8rem !important;
+        margin-bottom: 0.8rem !important;
+      }
+      
+      h3 {
+        font-size: 1rem;
+      }
+      
+      .level-card {
+        padding: 0.8rem;
+      }
+      
+      .level-card ul {
+        font-size: 0.85rem;
+        padding-left: 1rem;
+      }
+      
+      .menu-content {
+        grid-template-columns: 1fr;
+      }
+      
+      .menu-row {
+        flex-direction: column;
+        align-items: center;
+      }
+      
+      .menu-row button {
+        width: 100%;
+        max-width: 200px;
+      }
+    }
+    
+    /* Settings Modal Styles */
+    #settingsModal {
+      animation: fadeIn 0.3s ease-out;
+    }
+    
+    #settingsModal h2 {
+      font-size: 2rem;
+      margin-bottom: 1.5rem;
+      background: linear-gradient(45deg, #66ffcc, #4dd2ff);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+      text-shadow: 0 0 20px rgba(110, 255, 220, 0.5);
+    }
+    
+    #settingsModal h3 {
+      font-size: 1.2rem;
+      margin-bottom: 1rem;
+      color: #66ffcc;
+      text-shadow: 0 0 10px rgba(110, 255, 220, 0.5);
+    }
+    
+    /* Custom Slider Styles */
+    input[type="range"] {
+      -webkit-appearance: none;
+      appearance: none;
+      height: 6px;
+      border-radius: 3px;
+      background: rgba(255, 255, 255, 0.2);
+      outline: none;
+      transition: all 0.3s ease;
+    }
+    
+    input[type="range"]:hover {
+      background: rgba(255, 255, 255, 0.3);
+    }
+    
+    input[type="range"]::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 18px;
+      height: 18px;
+      border-radius: 50%;
+      background: linear-gradient(45deg, #66ffcc, #4dd2ff);
+      cursor: pointer;
+      box-shadow: 0 0 10px rgba(110, 255, 220, 0.5);
+      transition: all 0.3s ease;
+    }
+    
+    input[type="range"]::-webkit-slider-thumb:hover {
+      transform: scale(1.2);
+      box-shadow: 0 0 15px rgba(110, 255, 220, 0.8);
+    }
+    
+    input[type="range"]::-moz-range-thumb {
+      width: 18px;
+      height: 18px;
+      border-radius: 50%;
+      background: linear-gradient(45deg, #66ffcc, #4dd2ff);
+      cursor: pointer;
+      border: none;
+      box-shadow: 0 0 10px rgba(110, 255, 220, 0.5);
+    }
+    
+    /* Custom Select Styles */
+    select {
+      background: rgba(255, 255, 255, 0.1) !important;
+      border: 1px solid rgba(255, 255, 255, 0.2) !important;
+      border-radius: 6px !important;
+      color: white !important;
+      padding: 8px !important;
+      font-size: 14px !important;
+      transition: all 0.3s ease !important;
+      cursor: pointer !important;
+    }
+    
+    select:hover {
+      border-color: rgba(110, 255, 220, 0.5) !important;
+      box-shadow: 0 0 10px rgba(110, 255, 220, 0.2) !important;
+    }
+    
+    select:focus {
+      outline: none !important;
+      border-color: #66ffcc !important;
+      box-shadow: 0 0 15px rgba(110, 255, 220, 0.4) !important;
+    }
+    
+    /* Custom Checkbox Styles */
+    input[type="checkbox"] {
+      width: 18px !important;
+      height: 18px !important;
+      cursor: pointer !important;
+      accent-color: #66ffcc !important;
+      transition: all 0.3s ease !important;
+    }
+    
+    input[type="checkbox"]:hover {
+      box-shadow: 0 0 10px rgba(110, 255, 220, 0.5) !important;
+    }
+    
+    /* Settings Modal Responsive */
+    @media (max-width: 768px) {
+      #settingsModal > div {
+        padding: 1.5rem !important;
+        max-width: 95% !important;
+      }
+      
+      #settingsModal h2 {
+        font-size: 1.8rem !important;
+      }
+      
+      #settingsModal h3 {
+        font-size: 1.1rem !important;
+      }
+    }
+    
+    @media (max-width: 480px) {
+      #settingsModal > div {
+        padding: 1rem !important;
+      }
+      
+      #settingsModal h2 {
+        font-size: 1.6rem !important;
+      }
+      
+      #settingsModal h3 {
+        font-size: 1rem !important;
+      }
+      
+      #settingsModal div {
+        flex-direction: column !important;
+        align-items: flex-start !important;
+        gap: 0.5rem !important;
+      }
+      
+      #settingsModal label {
+        min-width: auto !important;
+      }
+      
+      #settingsModal input[type="range"] {
+        width: 100% !important;
+      }
+    }
+    
+    #overlay h1 {
+      font-size: 3rem;
+      margin-bottom: 2rem;
+      background: linear-gradient(45deg, #66ffcc, #ffcc66);
+      -webkit-background-clip: text;
+      background-clip: text;
+      color: transparent;
+      text-shadow: 0 0 30px rgba(110, 255, 220, 0.3);
+      animation: glow 2s ease-in-out infinite alternate;
+    }
+    @keyframes glow {
+      from {
+        text-shadow: 0 0 20px rgba(110, 255, 220, 0.3);
+      }
+      to {
+        text-shadow: 0 0 30px rgba(110, 255, 220, 0.6), 0 0 40px rgba(255, 204, 102, 0.4);
+      }
+    }
+    
+    .level-card {
+      background: rgba(255, 255, 255, 0.05);
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      border-radius: 16px;
+      padding: 1.5rem;
+      margin-bottom: 1.5rem;
+      box-shadow: 0 8px 32px rgba(0, 0, 0, 0.3);
+      backdrop-filter: blur(5px);
+      transition: all 0.3s ease;
+      transform: translateY(0);
+    }
+    .level-card:hover {
+      transform: translateY(-5px);
+      box-shadow: 0 12px 40px rgba(110, 255, 220, 0.15);
+      border-color: rgba(110, 255, 220, 0.5);
+    }
+    
+    .level-card h3 {
+      font-size: 1.2rem;
+      margin-bottom: 1rem;
+      color: #66ffcc;
+      text-shadow: 0 0 10px rgba(110, 255, 220, 0.5);
+    }
+    
+    .level-card li {
+      margin-bottom: 0.5rem;
+      color: rgba(255, 255, 255, 0.9);
+      transition: color 0.3s ease;
+    }
+    .level-card li:hover {
+      color: #66ffcc;
+    }
+    
+    /* Button Improvements */
+    button.btn-primary {
+      background: linear-gradient(45deg, #66ffcc, #4dd2ff);
+      color: #000;
+      border: none;
+      border-radius: 25px;
+      padding: 12px 32px;
+      font-size: 16px;
+      font-weight: bold;
+      cursor: pointer;
+      transition: all 0.3s ease;
+      box-shadow: 0 4px 15px rgba(110, 255, 220, 0.4);
+      text-transform: uppercase;
+      letter-spacing: 1px;
+    }
+    button.btn-primary:hover {
+      background: linear-gradient(45deg, #4dd2ff, #66ffcc);
+      transform: translateY(-3px);
+      box-shadow: 0 8px 25px rgba(110, 255, 220, 0.6);
+      opacity: 1;
+    }
+    button.btn-primary:active {
+      transform: scale(0.95);
+      box-shadow: 0 4px 15px rgba(110, 255, 220, 0.4);
+    }
+    
+    button.btn-secondary {
+      background: rgba(255, 255, 255, 0.1);
+      color: #fff;
+      border: 2px solid rgba(255, 255, 255, 0.3);
+      border-radius: 25px;
+      padding: 10px 24px;
+      font-size: 14px;
+      cursor: pointer;
+      transition: all 0.3s ease;
+      backdrop-filter: blur(5px);
+    }
+    button.btn-secondary:hover {
+      background: rgba(255, 255, 255, 0.2);
+      border-color: #66ffcc;
+      transform: translateY(-2px);
+      box-shadow: 0 4px 15px rgba(110, 255, 220, 0.3);
+      opacity: 1;
+    }
+    
+    /* Game Over Screen Improvements */
+    #gameOverScreen {
+      background: linear-gradient(135deg, rgba(0, 0, 0, 0.95) 0%, rgba(60, 0, 0, 0.9) 100%);
+      backdrop-filter: blur(15px);
+      border-radius: 20px;
+      padding: 2.5rem;
+      box-shadow: 0 20px 60px rgba(255, 0, 0, 0.3);
+      animation: gameOverSlideIn 0.5s ease-out;
+    }
+    @keyframes gameOverSlideIn {
+      from {
+        opacity: 0;
+        transform: scale(0.8) translateY(-50px);
+      }
+      to {
+        opacity: 1;
+        transform: scale(1) translateY(0);
+      }
+    }
+    
+    #gameOverScreen h2 {
+      font-size: 2.5rem;
+      margin-bottom: 1rem;
+      color: #ff6666;
+      text-shadow: 0 0 20px rgba(255, 102, 102, 0.6);
+      animation: pulse 1s ease-in-out infinite alternate;
+    }
+    
+    #finalScoreDisplay {
+      font-size: 5rem;
+      margin: 1.5rem 0;
+      background: linear-gradient(45deg, #ffcc66, #ff66cc);
+      -webkit-background-clip: text;
+      background-clip: text;
+      color: transparent;
+      text-shadow: 0 0 30px rgba(255, 204, 102, 0.5);
+    }
+    
+    #gameOverHistory {
+      background: rgba(255, 255, 255, 0.05);
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      border-radius: 12px;
+      padding: 1rem;
+      margin: 1.5rem 0;
+      backdrop-filter: blur(5px);
+    }
+    
+    #highScoreDisplay {
+      font-size: 2rem;
+      color: #ffcc66;
+      text-shadow: 0 0 15px rgba(255, 204, 102, 0.5);
+    }
+    
+    /* Difficulty Selection */
+    #difficultySelect {
+      margin-top: 1.5rem;
+      animation: fadeInUp 0.5s ease-out;
+    }
+    @keyframes fadeInUp {
+      from {
+        opacity: 0;
+        transform: translateY(20px);
+      }
+      to {
+        opacity: 1;
+        transform: translateY(0);
+      }
+    }
+    
+    /* Responsive Improvements */
+    @media (max-width: 768px) {
+      #overlay h1 {
+        font-size: 2rem;
+      }
+      
+      .level-card {
+        padding: 1rem;
+        margin-bottom: 1rem;
+        width: 90%;
+      }
+      
+      button.btn-primary {
+        padding: 10px 24px;
+        font-size: 14px;
+      }
+      
+      button.btn-secondary {
+        padding: 8px 16px;
+        font-size: 12px;
+      }
+      
+      #gameOverScreen {
+        padding: 1.5rem;
+      }
+      
+      #gameOverScreen h2 {
+        font-size: 2rem;
+      }
+      
+      #finalScoreDisplay {
+        font-size: 3rem;
+      }
+    }
+    
+    /* Loading Animation Enhancements */
+    .loading-spinner {
+      width: 80px;
+      height: 80px;
+      border: 6px solid rgba(110, 255, 220, 0.2);
+      border-top: 6px solid #66ffcc;
+      border-radius: 50%;
+      animation: spin 1s linear infinite;
+      box-shadow: 0 0 20px rgba(110, 255, 220, 0.3);
+    }
+    
+    #loadingText {
+      font-size: 1.2rem;
+      margin-top: 1.5rem;
+      color: #66ffcc;
+      text-shadow: 0 0 15px rgba(110, 255, 220, 0.5);
+    }
+    
+    /* Countdown Animation Enhancements */
+    #countdownNumber {
+      font-size: 150px;
+      font-weight: 900;
+      color: #66ffcc;
+      text-shadow: 0 0 50px rgba(110, 255, 220, 0.8);
+      animation: countdownPulse 1s ease-in-out infinite;
+    }
+    @keyframes countdownPulse {
+      0% {
+        transform: scale(1);
+        opacity: 1;
+      }
+      50% {
+        transform: scale(1.2);
+        opacity: 0.8;
+      }
+      100% {
+        transform: scale(1);
+        opacity: 1;
+      }
+    }
+    
+    #countdownText {
+      font-size: 2rem;
+      margin-top: 1rem;
+      color: rgba(255, 255, 255, 0.9);
+      text-shadow: 0 0 20px rgba(110, 255, 220, 0.5);
+    }
+
+  </style>
+</head>
+<body>
+  <div id="stage">
+    <canvas id="gl"></canvas>
+    <div id="ui">
+      <div class="top-bar">
+        <div class="status-group">
+          <div class="pill"><div class="dot" id="camDot"></div><span id="camStatus">等待输入...</span></div>
+          <div class="pill">光刀: <span id="bladeStatus" style="color:#aaa; margin-left:6px">关闭</span></div>
+          <div class="pill" style="font-size:11px; opacity:0.8">输入源: <span id="inputSource">无</span></div>
+        </div>
+        <div class="score-group">
+          <div class="score-big" id="scoreDisplay">0</div>
+          <div class="score-label">当前得分</div>
+          <div class="level-label" id="levelDisplay">第1关: 新手村</div>
+          <div class="level-label" id="endlessDisplay" style="display:none; color:var(--warn)">无尽模式</div>
+          <div class="level-label" id="timeDisplay" style="display:none; font-size:12px; color:#888;">00:00</div>
+        </div>
+      </div>
+      
+      <div id="comboDisplay">
+        <div id="comboCount">10</div>
+        <div id="comboLabel">COMBO!</div>
+      </div>
+
+      <div id="bossHealthBar" class="hidden" style="position: absolute; top: 10%; left: 50%; transform: translateX(-50%); width: 400px; max-width: 80%; z-index: 100;">
+        <div style="display: flex; align-items: center; gap: 10px; margin-bottom: 5px;">
+          <div id="bossIcon" style="font-size: 24px;">🍉</div>
+          <div id="bossName" style="font-size: 16px; font-weight: bold; color: white;">巨型西瓜Boss</div>
+        </div>
+        <div style="background: rgba(0, 0, 0, 0.6); border-radius: 10px; padding: 5px; border: 2px solid rgba(255, 150, 50, 0.5);">
+          <div style="background: rgba(50, 50, 50, 0.8); border-radius: 8px; height: 20px; overflow: hidden;">
+            <div id="bossHealthFill" style="background: linear-gradient(90deg, #4CAF50, #8BC34A); height: 100%; width: 100%; transition: width 0.3s ease; border-radius: 6px;">
+              <div id="bossHealthText" style="position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); font-size: 12px; font-weight: bold; color: white; text-shadow: 0 0 5px rgba(0,0,0,0.8);">100%</div>
+            </div>
+          </div>
+        </div>
+        <div id="bossSkillWarning" style="text-align: center; font-size: 14px; font-weight: bold; color: #ff9632; margin-top: 5px; opacity: 0; transition: opacity 0.3s;">⚠️ Boss正在使用技能！</div>
+      </div>
+
+      <div id="camPreview" class="hidden"><video id="webcam" autoplay playsinline muted></video></div>
+      
+      <div id="petContainer">
+        <canvas id="petCanvas" width="32" height="32"></canvas>
+        <div class="pet-bubble" id="petBubble">加油!</div>
+      </div>
+
+      <div id="practiceStats" class="hidden" style="position: absolute; bottom: 20px; left: 20px; background: rgba(0, 0, 0, 0.7); backdrop-filter: blur(10px); border-radius: 12px; padding: 15px; border: 1px solid rgba(100, 200, 255, 0.3); min-width: 200px; z-index: 100;">
+        <div style="font-size: 14px; font-weight: bold; color: #64c8ff; margin-bottom: 10px; text-align: center;">📊 练习统计</div>
+        <div style="display: flex; flex-direction: column; gap: 8px; font-size: 12px; color: white;">
+          <div style="display: flex; justify-content: space-between;">
+            <span>切割次数:</span>
+            <span id="practiceCuts" style="font-weight: bold; color: #64c8ff;">0</span>
+          </div>
+          <div style="display: flex; justify-content: space-between;">
+            <span>最高连击:</span>
+            <span id="practiceMaxCombo" style="font-weight: bold; color: #ffeb3b;">0</span>
+          </div>
+          <div style="display: flex; justify-content: space-between;">
+            <span>准确率:</span>
+            <span id="practiceAccuracy" style="font-weight: bold; color: #4CAF50;">0%</span>
+          </div>
+          <div style="display: flex; justify-content: space-between;">
+            <span>切割速度:</span>
+            <span id="practiceSpeed" style="font-weight: bold; color: #ff9632;">0/分钟</span>
+          </div>
+          <div style="display: flex; justify-content: space-between;">
+            <span>特殊水果:</span>
+            <span id="practiceSpecialFruits" style="font-weight: bold; color: #9C27B0;">0</span>
+          </div>
+          <div style="display: flex; justify-content: space-between;">
+            <span>练习时间:</span>
+            <span id="practiceTime" style="font-weight: bold; color: #fff;">00:00</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="overlay">
+    <div class="menu-container">
+      <div class="menu-header">
+          <h1>Fruitwarp Ninja</h1>
+          <div class="menu-header-actions">
+            <button id="soundToggleBtn" class="btn-icon" title="音效">🔊</button>
+            <button id="settingsBtn" class="btn-icon" title="设置">⚙️</button>
+            <button id="historyBtn" class="btn-icon" title="历史记录">📊</button>
+            <button id="infoBtn" class="btn-icon" title="游戏说明">ℹ️</button>
+          </div>
+        </div>
+      
+      <div class="menu-content">
+        <div class="mode-grid">
+          <div class="mode-card" data-mode="level" data-color="#66ffcc">
+            <div class="mode-icon">🏆</div>
+            <div class="mode-title">关卡模式</div>
+            <div class="mode-desc">3个挑战关卡</div>
+            <div class="mode-difficulty">
+              <button class="diff-btn active" data-diff="normal">普通</button>
+            </div>
+          </div>
+          
+          <div class="mode-card" data-mode="endless" data-color="#ff6b6b">
+            <div class="mode-icon">♾️</div>
+            <div class="mode-title">无尽模式</div>
+            <div class="mode-desc">挑战最高分</div>
+            <div class="mode-difficulty">
+              <button class="diff-btn active" data-diff="normal">普通</button>
+              <button class="diff-btn" data-diff="hard">困难</button>
+            </div>
+          </div>
+          
+          <div class="mode-card" data-mode="practice" data-color="#64c8ff">
+            <div class="mode-icon">🎯</div>
+            <div class="mode-title">练习模式</div>
+            <div class="mode-desc">提升技巧</div>
+            <div class="mode-difficulty">
+              <button class="diff-btn active" data-diff="basic">基础</button>
+              <button class="diff-btn" data-diff="speed">速度</button>
+              <button class="diff-btn" data-diff="combo">连击</button>
+              <button class="diff-btn" data-diff="special">特殊</button>
+            </div>
+          </div>
+          
+          <div class="mode-card" data-mode="boss" data-color="#ff9632">
+            <div class="mode-icon">👑</div>
+            <div class="mode-title">Boss模式</div>
+            <div class="mode-desc">挑战终极Boss</div>
+          </div>
+        </div>
+        
+        <div class="control-section">
+          <div class="control-title">选择操作方式</div>
+          <div class="control-options">
+            <button class="control-btn active" data-control="mouse">
+              <span class="control-icon">🖱️</span>
+              <span class="control-label">鼠标/触控</span>
+            </button>
+            <button class="control-btn" data-control="camera">
+              <span class="control-icon">📷</span>
+              <span class="control-label">摄像头</span>
+            </button>
+          </div>
+          <div class="control-tip">💡 提示：切水果，避炸弹！</div>
+        </div>
+      </div>
+      
+      <div class="menu-footer">
+        <button id="startGameBtn" class="btn-primary btn-large">
+          <span class="btn-text">开始游戏</span>
+          <span class="btn-icon">🚀</span>
+        </button>
+      </div>
+    </div>
+    
+    <div id="historyPanel" class="panel hidden">
+      <div class="panel-header">
+        <h2>📊 历史记录</h2>
+        <button class="btn-close">&times;</button>
+      </div>
+      <div class="panel-content">
+        <div id="historyContent">
+          <div style="text-align:center; color:#888; padding:20px;">暂无记录</div>
+        </div>
+      </div>
+    </div>
+    
+    <div id="infoPanel" class="panel hidden">
+      <div class="panel-header">
+        <h2>ℹ️ 游戏说明</h2>
+        <button class="btn-close">&times;</button>
+      </div>
+      <div class="panel-content">
+        <div class="info-section">
+          <h3>⚔️ 操作方式</h3>
+          <ul>
+            <li>🖱️ <strong>鼠标/触控</strong>：按住左键/手指 滑动切割</li>
+            <li>📷 <strong>摄像头</strong>：张开手掌切割，握拳关闭</li>
+          </ul>
+        </div>
+        <div class="info-section">
+          <h3>💣 炸弹警示</h3>
+          <ul>
+            <li>🚀 <strong>核炸弹（火箭）</strong>：扣分 + 断连击</li>
+            <li>☁️ <strong>粉色蘑菇云炸弹</strong>：游戏直接结束！</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+    </div>
+    
+    <!-- 加载动画 -->
+    <div id="loadingOverlay" class="hidden">
+      <div class="loading-spinner"></div>
+      <div id="loadingText">正在连接摄像头...</div>
+    </div>
+    
+    <!-- 倒计时动画 -->
+    <div id="countdownOverlay" class="hidden">
+      <div id="countdownNumber">3</div>
+      <div id="countdownText">准备开始！</div>
+    </div>
+  </div>
+  
+  <!-- 设置界面 -->
+  <div id="settingsModal" class="hidden" style="position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0, 0, 0, 0.9); backdrop-filter: blur(10px); display: flex; justify-content: center; align-items: center; z-index: 1000;">
+    <div style="background: rgba(30, 30, 60, 0.95); border-radius: 20px; padding: 2rem; max-width: 500px; width: 90%; max-height: 80vh; overflow-y: auto; box-shadow: 0 0 40px rgba(110, 255, 220, 0.3);">
+      <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 2rem;">
+        <h2 style="color: #66ffcc; text-shadow: 0 0 20px rgba(110, 255, 220, 0.5);">游戏设置</h2>
+        <button id="closeSettingsBtn" style="background: none; border: none; color: white; font-size: 1.5rem; cursor: pointer;">&times;</button>
+      </div>
+      
+      <div style="margin-bottom: 2rem;">
+        <h3 style="color: #66ffcc; margin-bottom: 1rem;">🔊 音量设置</h3>
+        <div style="display: flex; align-items: center; gap: 1rem;">
+          <label for="volumeSlider" style="color: white; min-width: 60px;">主音量:</label>
+          <input type="range" id="volumeSlider" min="0" max="100" value="70" style="flex: 1; height: 6px; border-radius: 3px; background: rgba(255, 255, 255, 0.2); outline: none;">
+          <span id="volumeValue" style="color: white; min-width: 40px; text-align: right;">70%</span>
+        </div>
+      </div>
+      
+      <div style="margin-bottom: 2rem;">
+        <h3 style="color: #66ffcc; margin-bottom: 1rem;">🎨 图形设置</h3>
+        <div style="display: flex; align-items: center; gap: 1rem; margin-bottom: 1rem;">
+          <label for="graphicsQuality" style="color: white; min-width: 100px;">图形质量:</label>
+          <select id="graphicsQuality" style="flex: 1; padding: 8px; background: rgba(255, 255, 255, 0.1); border: 1px solid rgba(255, 255, 255, 0.2); border-radius: 6px; color: white;">
+            <option value="high">高</option>
+            <option value="medium">中</option>
+            <option value="low">低</option>
+          </select>
+        </div>
+        <div style="display: flex; align-items: center; gap: 1rem;">
+          <label for="particleEffects" style="color: white; min-width: 100px;">粒子效果:</label>
+          <select id="particleEffects" style="flex: 1; padding: 8px; background: rgba(255, 255, 255, 0.1); border: 1px solid rgba(255, 255, 255, 0.2); border-radius: 6px; color: white;">
+            <option value="high">高</option>
+            <option value="medium">中</option>
+            <option value="low">低</option>
+          </select>
+        </div>
+      </div>
+      
+      <div style="margin-bottom: 2rem;">
+        <h3 style="color: #66ffcc; margin-bottom: 1rem;">🎮 操作设置</h3>
+        <div style="display: flex; align-items: center; gap: 1rem; margin-bottom: 1rem;">
+          <label for="controlScheme" style="color: white; min-width: 100px;">操作方式:</label>
+          <select id="controlScheme" style="flex: 1; padding: 8px; background: rgba(255, 255, 255, 0.1); border: 1px solid rgba(255, 255, 255, 0.2); border-radius: 6px; color: white;">
+            <option value="both">两者都用</option>
+            <option value="mouse">仅鼠标/触控</option>
+            <option value="camera">仅摄像头</option>
+          </select>
+        </div>
+        <div style="display: flex; align-items: center; gap: 1rem;">
+          <label for="sensitivity" style="color: white; min-width: 100px;">灵敏度:</label>
+          <input type="range" id="sensitivity" min="1" max="10" value="5" style="flex: 1; height: 6px; border-radius: 3px; background: rgba(255, 255, 255, 0.2); outline: none;">
+          <span id="sensitivityValue" style="color: white; min-width: 30px; text-align: right;">5</span>
+        </div>
+      </div>
+      
+      <div style="margin-bottom: 2rem;">
+        <h3 style="color: #66ffcc; margin-bottom: 1rem;">🔄 其他设置</h3>
+        <div style="display: flex; align-items: center; gap: 1rem; margin-bottom: 1rem;">
+          <label for="autoStart" style="color: white; min-width: 100px;">自动开始:</label>
+          <input type="checkbox" id="autoStart" style="width: 18px; height: 18px;">
+        </div>
+        <div style="display: flex; align-items: center; gap: 1rem;">
+          <label for="showFPS" style="color: white; min-width: 100px;">显示FPS:</label>
+          <input type="checkbox" id="showFPS" style="width: 18px; height: 18px;">
+        </div>
+      </div>
+      
+      <div style="display: flex; gap: 1rem; justify-content: flex-end;">
+        <button id="resetSettingsBtn" class="btn-secondary" style="padding: 10px 20px;">重置默认</button>
+        <button id="saveSettingsBtn" class="btn-primary" style="padding: 10px 20px;">保存设置</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 练习模式界面 -->
+  <div id="practiceModal" class="hidden" style="position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0, 0, 0, 0.9); backdrop-filter: blur(10px); display: flex; justify-content: center; align-items: center; z-index: 1000;">
+    <div style="background: rgba(20, 30, 50, 0.95); border-radius: 20px; padding: 2rem; max-width: 600px; width: 90%; max-height: 80vh; overflow-y: auto; box-shadow: 0 0 40px rgba(100, 200, 255, 0.3);">
+      <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 2rem;">
+        <h2 style="color: #64c8ff; text-shadow: 0 0 20px rgba(100, 200, 255, 0.5);">🎯 练习模式</h2>
+        <button id="closePracticeBtn" style="background: none; border: none; color: white; font-size: 1.5rem; cursor: pointer;">&times;</button>
+      </div>
+      
+      <div style="margin-bottom: 2rem;">
+        <h3 style="color: #64c8ff; margin-bottom: 1rem;">选择练习类型</h3>
+        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 1rem;">
+          <button id="practiceBasicBtn" class="btn-secondary" style="padding: 15px; text-align: left;">
+            <div style="font-size: 24px; margin-bottom: 5px;">📚</div>
+            <div style="font-weight: bold;">基础练习</div>
+            <div style="font-size: 11px; color: #aaa;">慢速水果，熟悉操作</div>
+          </button>
+          <button id="practiceSpeedBtn" class="btn-secondary" style="padding: 15px; text-align: left;">
+            <div style="font-size: 24px; margin-bottom: 5px;">⚡</div>
+            <div style="font-weight: bold;">速度练习</div>
+            <div style="font-size: 11px; color: #aaa;">快速水果，提升反应</div>
+          </button>
+          <button id="practiceComboBtn" class="btn-secondary" style="padding: 15px; text-align: left;">
+            <div style="font-size: 24px; margin-bottom: 5px;">🔥</div>
+            <div style="font-weight: bold;">连击练习</div>
+            <div style="font-size: 11px; color: #aaa;">密集水果，练习连击</div>
+          </button>
+          <button id="practiceSpecialBtn" class="btn-secondary" style="padding: 15px; text-align: left;">
+            <div style="font-size: 24px; margin-bottom: 5px;">✨</div>
+            <div style="font-weight: bold;">特殊水果</div>
+            <div style="font-size: 11px; color: #aaa;">只出现特殊水果</div>
+          </button>
+          <button id="practiceCustomBtn" class="btn-secondary" style="padding: 15px; text-align: left;">
+            <div style="font-size: 24px; margin-bottom: 5px;">⚙️</div>
+            <div style="font-weight: bold;">自定义练习</div>
+            <div style="font-size: 11px; color: #aaa;">自由设置参数</div>
+          </button>
+        </div>
+      </div>
+      
+      <div id="customPracticeSettings" style="margin-bottom: 2rem; display: none;">
+        <h3 style="color: #64c8ff; margin-bottom: 1rem;">自定义设置</h3>
+        <div style="display: flex; flex-direction: column; gap: 1rem;">
+          <div style="display: flex; align-items: center; gap: 1rem;">
+            <label for="practiceSpeed" style="color: white; min-width: 100px;">水果速度:</label>
+            <input type="range" id="practiceSpeed" min="0.5" max="2.0" step="0.1" value="1.0" style="flex: 1;">
+            <span id="practiceSpeedValue" style="color: white; min-width: 40px;">1.0x</span>
+          </div>
+          <div style="display: flex; align-items: center; gap: 1rem;">
+            <label for="practiceDensity" style="color: white; min-width: 100px;">生成密度:</label>
+            <input type="range" id="practiceDensity" min="0.3" max="1.5" step="0.1" value="0.8" style="flex: 1;">
+            <span id="practiceDensityValue" style="color: white; min-width: 40px;">0.8x</span>
+          </div>
+          <div style="display: flex; align-items: center; gap: 1rem;">
+            <label for="practiceSpecial" style="color: white; min-width: 100px;">特殊水果:</label>
+            <select id="practiceSpecial" style="flex: 1; padding: 8px; background: rgba(255, 255, 255, 0.1); border: 1px solid rgba(255, 255, 255, 0.2); border-radius: 6px; color: white;">
+              <option value="all">全部</option>
+              <option value="none">无</option>
+              <option value="only">仅特殊水果</option>
+            </select>
+          </div>
+        </div>
+      </div>
+      
+      <div style="display: flex; gap: 1rem; justify-content: flex-end;">
+        <button id="startPracticeBtn" class="btn-primary" style="padding: 10px 20px;">开始练习</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Boss模式界面 -->
+  <div id="bossModal" class="hidden" style="position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0, 0, 0, 0.9); backdrop-filter: blur(10px); display: flex; justify-content: center; align-items: center; z-index: 1000;">
+    <div style="background: rgba(50, 20, 10, 0.95); border-radius: 20px; padding: 2rem; max-width: 600px; width: 90%; max-height: 80vh; overflow-y: auto; box-shadow: 0 0 40px rgba(255, 150, 50, 0.3);">
+      <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 2rem;">
+        <h2 style="color: #ff9632; text-shadow: 0 0 20px rgba(255, 150, 50, 0.5);">👑 Boss模式</h2>
+        <button id="closeBossBtn" style="background: none; border: none; color: white; font-size: 1.5rem; cursor: pointer;">&times;</button>
+      </div>
+      
+      <div style="margin-bottom: 2rem;">
+        <h3 style="color: #ff9632; margin-bottom: 1rem;">Boss列表</h3>
+        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 1rem;">
+          <button id="bossWatermelonBtn" class="btn-secondary" style="padding: 15px; text-align: left; border: 2px solid #4CAF50;">
+            <div style="font-size: 24px; margin-bottom: 5px;">🍉</div>
+            <div style="font-weight: bold;">巨型西瓜Boss</div>
+            <div style="font-size: 11px; color: #aaa;">入门级，需要切10次</div>
+          </button>
+          <button id="bossPineappleBtn" class="btn-secondary" style="padding: 15px; text-align: left; border: 2px solid #FF9800;">
+            <div style="font-size: 24px; margin-bottom: 5px;">🍍</div>
+            <div style="font-weight: bold;">火焰菠萝Boss</div>
+            <div style="font-size: 11px; color: #aaa;">中级，火焰攻击</div>
+          </button>
+          <button id="bossRainbowBtn" class="btn-secondary" style="padding: 15px; text-align: left; border: 2px solid #9C27B0;">
+            <div style="font-size: 24px; margin-bottom: 5px;">🌈</div>
+            <div style="font-weight: bold;">彩虹Boss</div>
+            <div style="font-size: 11px; color: #aaa;">高级，会瞬移</div>
+          </button>
+          <button id="bossIceBtn" class="btn-secondary" style="padding: 15px; text-align: left; border: 2px solid #2196F3;">
+            <div style="font-size: 24px; margin-bottom: 5px;">❄️</div>
+            <div style="font-weight: bold;">冰冻Boss</div>
+            <div style="font-size: 11px; color: #aaa;">专家级，冰冻攻击</div>
+          </button>
+          <button id="bossFinalBtn" class="btn-secondary" style="padding: 15px; text-align: left; border: 2px solid #FFD700;">
+            <div style="font-size: 24px; margin-bottom: 5px;">👑</div>
+            <div style="font-weight: bold;">最终Boss</div>
+            <div style="font-size: 11px; color: #aaa;">终极挑战，组合技能</div>
+          </button>
+        </div>
+      </div>
+      
+      <div style="margin-bottom: 2rem;">
+        <h3 style="color: #ff9632; margin-bottom: 1rem;">难度选择</h3>
+        <div style="display: flex; gap: 1rem;">
+          <button id="bossDiffEasyBtn" class="btn-secondary" style="flex: 1; padding: 10px;">简单</button>
+          <button id="bossDiffNormalBtn" class="btn-secondary" style="flex: 1; padding: 10px;">中等</button>
+          <button id="bossDiffHardBtn" class="btn-secondary" style="flex: 1; padding: 10px;">困难</button>
+        </div>
+      </div>
+      
+      <div style="display: flex; gap: 1rem; justify-content: flex-end;">
+        <button id="startBossBtn" class="btn-primary" style="padding: 10px 20px;">开始Boss战</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="gameOverScreen">
+    <h2>GAME OVER</h2>
+    <p id="deathReason" style="font-size:18px; color:var(--warn)">你切到了蘑菇云炸弹</p>
+    <div style="text-align:center; margin: 20px 0;">
+      <div style="font-size:14px; color:#aaa">最终得分</div>
+      <div id="finalScoreDisplay" style="font-size:48px; font-weight:bold; color:white">0</div>
+    </div>
+    <div id="gameOverHistory" style="margin: 15px 0; padding: 10px; background: rgba(0,0,0,0.3); border-radius: 8px; font-size: 12px;">
+      <div style="text-align:center; color:#aaa; margin-bottom:8px;">历史最高分</div>
+      <div id="highScoreDisplay" style="text-align:center; font-size:24px; font-weight:bold; color:var(--ok)">0</div>
+    </div>
+    <button id="restartBtn" class="btn-primary">再试一次</button>
+  </div>
+
+  <script type="module">
+    import * as THREE from "https://cdn.jsdelivr.net/npm/three@latest/build/three.module.js";
+    import { HandLandmarker, FilesetResolver } from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@latest/+esm";
+
+    // ==========================================
+    // 1. 游戏配置 (Levels & Physics)
+    // ==========================================
+    const CFG = {
+      // 场景
+      WORLD_Y: 8,  // 视口高度的一半 (Three.js 单位)
+      ASPECT: 1,   // 动态计算
+      
+      // 游戏数值
+      GRAVITY: -15,
+      TRAIL_LENGTH: 20,
+      
+      // 无尽模式配置
+      ENDLESS: {
+        normal: {
+          stages: [
+            { time: 0, spawnRate: 0.6, bombChance: 0.08, deathChance: 0.0, speedMultiplier: 0.8 },
+            { time: 30, spawnRate: 0.5, bombChance: 0.12, deathChance: 0.02, speedMultiplier: 0.9 },
+            { time: 60, spawnRate: 0.4, bombChance: 0.16, deathChance: 0.04, speedMultiplier: 1.0 },
+            { time: 90, spawnRate: 0.3, bombChance: 0.20, deathChance: 0.06, speedMultiplier: 1.1 }
+          ]
+        },
+        hard: {
+          stages: [
+            { time: 0, spawnRate: 0.5, bombChance: 0.12, deathChance: 0.0, speedMultiplier: 1.0 },
+            { time: 30, spawnRate: 0.4, bombChance: 0.18, deathChance: 0.03, speedMultiplier: 1.1 },
+            { time: 60, spawnRate: 0.3, bombChance: 0.24, deathChance: 0.06, speedMultiplier: 1.2 },
+            { time: 90, spawnRate: 0.25, bombChance: 0.30, deathChance: 0.09, speedMultiplier: 1.3 }
+          ]
+        }
+      },
+      
+      // 关卡设定
+      LEVELS: [
+        { 
+          name: "第1关: 新手村", 
+          targetScore: 100, 
+          spawnRate: 0.5,   
+          gravityScale: 0.6, 
+          bombChance: 0.0, 
+          bombType: 'none' 
+        },
+        { 
+          name: "第2关: 修行路", 
+          targetScore: 500,
+          spawnRate: 0.3, 
+          gravityScale: 0.9, 
+          bombChance: 0.25, 
+          bombType: 'penalty' 
+        },
+        { 
+          name: "第3关: 宗师殿", 
+          targetScore: 99999,
+          spawnRate: 0.2, 
+          gravityScale: 1.2, 
+          bombChance: 0.30, 
+          bombType: 'death' 
+        }
+      ]
+    };
+    
+    // 练习模式配置
+    CFG.PRACTICE = {
+      basic: {
+        speed: 0.6,
+        density: 0.6,
+        special: 'all',
+        description: '慢速水果，熟悉操作'
+      },
+      speed: {
+        speed: 1.5,
+        density: 1.0,
+        special: 'all',
+        description: '快速水果，提升反应'
+      },
+      combo: {
+        speed: 1.0,
+        density: 1.5,
+        special: 'all',
+        description: '密集水果，练习连击'
+      },
+      special: {
+        speed: 1.0,
+        density: 0.8,
+        special: 'only',
+        description: '只出现特殊水果'
+      }
+    };
+    
+    // Boss模式配置
+    CFG.BOSS = {
+      watermelon: {
+        name: '巨型西瓜Boss',
+        icon: '🍉',
+        health: 10,
+        color: '#4CAF50',
+        skills: ['spawn_seeds', 'rotate_attack', 'spawn_mini']
+      },
+      pineapple: {
+        name: '火焰菠萝Boss',
+        icon: '🍍',
+        health: 8,
+        color: '#FF9800',
+        skills: ['fire_shield', 'fire_rain', 'explosion']
+      },
+      rainbow: {
+        name: '彩虹Boss',
+        icon: '🌈',
+        health: 12,
+        color: '#9C27B0',
+        skills: ['color_change', 'teleport', 'split']
+      },
+      ice: {
+        name: '冰冻Boss',
+        icon: '❄️',
+        health: 6,
+        color: '#2196F3',
+        skills: ['ice_ray', 'ice_wave', 'spawn_ice']
+      },
+      final: {
+        name: '最终Boss',
+        icon: '👑',
+        health: 20,
+        color: '#FFD700',
+        skills: ['all_skills', 'summon_miniboss', 'ultimate_attack', 'heal']
+      }
+    };
+    
+    // Boss难度调整
+    CFG.BOSS_DIFFICULTY = {
+      easy: { healthMultiplier: 0.7, skillFrequency: 0.5 },
+      normal: { healthMultiplier: 1.0, skillFrequency: 1.0 },
+      hard: { healthMultiplier: 1.3, skillFrequency: 1.5 }
+    };
+
+    // 状态
+    const STATE = {
+      score: 0,
+      levelIdx: 0,
+      combo: 0,
+      comboTimer: 0,
+      playing: false,
+      handPos: new THREE.Vector3(0, -100, 0),
+      isBladeOn: false,
+      lastCutTime: 0,
+      inputType: 'none',
+      usingMouse: false,
+      gameMode: 'level',
+      difficulty: 'normal',
+      gameStartTime: 0,
+      
+      // 练习模式状态
+      practiceMode: {
+        type: 'basic',
+        speed: 1.0,
+        density: 0.8,
+        special: 'all',
+        stats: {
+          cuts: 0,
+          maxCombo: 0,
+          hits: 0,
+          misses: 0,
+          specialFruits: 0,
+          startTime: 0
+        }
+      },
+      
+      // Boss模式状态
+      bossMode: {
+        active: false,
+        currentBoss: null,
+        bossHealth: 100,
+        maxBossHealth: 100,
+        bossPhase: 0,
+        bossSkillActive: false,
+        bossSkillTimer: 0,
+        bossWarningTimer: 0
+      }
+    };
+
+    const HistoryManager = {
+      STORAGE_KEY: 'fruitwarp_history',
+      MAX_RECORDS: 20,
+
+      load() {
+        try {
+          const data = localStorage.getItem(this.STORAGE_KEY);
+          return data ? JSON.parse(data) : { records: [], highScores: {} };
+        } catch (e) {
+          console.error('Failed to load history:', e);
+          return { records: [], highScores: {} };
+        }
+      },
+
+      save(data) {
+        try {
+          localStorage.setItem(this.STORAGE_KEY, JSON.stringify(data));
+        } catch (e) {
+          console.error('Failed to save history:', e);
+        }
+      },
+
+      addRecord(score, mode, difficulty, level, duration) {
+        const data = this.load();
+        const record = {
+          date: new Date().toISOString(),
+          score: score,
+          mode: mode,
+          difficulty: difficulty,
+          level: level,
+          duration: Math.floor(duration)
+        };
+
+        data.records.unshift(record);
+        if (data.records.length > this.MAX_RECORDS) {
+          data.records = data.records.slice(0, this.MAX_RECORDS);
+        }
+
+        const key = `${mode}_${difficulty}`;
+        if (!data.highScores[key] || score > data.highScores[key]) {
+          data.highScores[key] = score;
+        }
+
+        this.save(data);
+        return data;
+      },
+
+      getHighScore(mode, difficulty) {
+        const data = this.load();
+        const key = `${mode}_${difficulty}`;
+        return data.highScores[key] || 0;
+      },
+
+      getRecentRecords(limit = 5) {
+        const data = this.load();
+        return data.records.slice(0, limit);
+      },
+
+      getTopRecords(mode, difficulty, limit = 5) {
+        const data = this.load();
+        return data.records
+          .filter(r => r.mode === mode && r.difficulty === difficulty)
+          .sort((a, b) => b.score - a.score)
+          .slice(0, limit);
+      }
+    };
+
+    const AudioManager = {
+      audioContext: null,
+      masterVolume: 0.5,
+      soundEnabled: true,
+
+      init() {
+        if (!this.audioContext) {
+          this.audioContext = new (window.AudioContext || window.webkitAudioContext)();
+        }
+      },
+
+      playTone(frequency, duration, type = 'sine', volume = 0.3) {
+        if (!this.soundEnabled || !this.audioContext) return;
+
+        const oscillator = this.audioContext.createOscillator();
+        const gainNode = this.audioContext.createGain();
+
+        oscillator.connect(gainNode);
+        gainNode.connect(this.audioContext.destination);
+
+        oscillator.frequency.value = frequency;
+        oscillator.type = type;
+
+        gainNode.gain.setValueAtTime(volume * this.masterVolume, this.audioContext.currentTime);
+        gainNode.gain.exponentialRampToValueAtTime(0.01, this.audioContext.currentTime + duration);
+
+        oscillator.start(this.audioContext.currentTime);
+        oscillator.stop(this.audioContext.currentTime + duration);
+      },
+
+      playSlice() {
+        this.init();
+        const now = this.audioContext.currentTime;
+        
+        const oscillator = this.audioContext.createOscillator();
+        const gainNode = this.audioContext.createGain();
+        
+        oscillator.connect(gainNode);
+        gainNode.connect(this.audioContext.destination);
+        
+        oscillator.frequency.setValueAtTime(800, now);
+        oscillator.frequency.exponentialRampToValueAtTime(200, now + 0.1);
+        oscillator.type = 'sawtooth';
+        
+        gainNode.gain.setValueAtTime(0.2 * this.masterVolume, now);
+        gainNode.gain.exponentialRampToValueAtTime(0.01, now + 0.1);
+        
+        oscillator.start(now);
+        oscillator.stop(now + 0.1);
+      },
+
+      playBombExplosion(isDeath = false) {
+        this.init();
+        const now = this.audioContext.currentTime;
+        
+        const oscillator = this.audioContext.createOscillator();
+        const gainNode = this.audioContext.createGain();
+        
+        oscillator.connect(gainNode);
+        gainNode.connect(this.audioContext.destination);
+        
+        oscillator.frequency.setValueAtTime(isDeath ? 100 : 150, now);
+        oscillator.frequency.exponentialRampToValueAtTime(30, now + 0.3);
+        oscillator.type = 'square';
+        
+        gainNode.gain.setValueAtTime(isDeath ? 0.4 : 0.2 * this.masterVolume, now);
+        gainNode.gain.exponentialRampToValueAtTime(0.01, now + 0.3);
+        
+        oscillator.start(now);
+        oscillator.stop(now + 0.3);
+      },
+
+      playCombo(comboLevel) {
+        this.init();
+        const now = this.audioContext.currentTime;
+        
+        const baseFreq = 400 + comboLevel * 50;
+        const oscillator = this.audioContext.createOscillator();
+        const gainNode = this.audioContext.createGain();
+        
+        oscillator.connect(gainNode);
+        gainNode.connect(this.audioContext.destination);
+        
+        oscillator.frequency.setValueAtTime(baseFreq, now);
+        oscillator.frequency.exponentialRampToValueAtTime(baseFreq * 1.5, now + 0.15);
+        oscillator.type = 'triangle';
+        
+        gainNode.gain.setValueAtTime(0.25 * this.masterVolume, now);
+        gainNode.gain.exponentialRampToValueAtTime(0.01, now + 0.15);
+        
+        oscillator.start(now);
+        oscillator.stop(now + 0.15);
+      },
+
+      playGameOver() {
+        this.init();
+        const now = this.audioContext.currentTime;
+        
+        const frequencies = [523.25, 493.88, 440, 392, 349.23];
+        frequencies.forEach((freq, i) => {
+          const oscillator = this.audioContext.createOscillator();
+          const gainNode = this.audioContext.createGain();
+          
+          oscillator.connect(gainNode);
+          gainNode.connect(this.audioContext.destination);
+          
+          oscillator.frequency.value = freq;
+          oscillator.type = 'sine';
+          
+          const startTime = now + i * 0.15;
+          gainNode.gain.setValueAtTime(0.2 * this.masterVolume, startTime);
+          gainNode.gain.exponentialRampToValueAtTime(0.01, startTime + 0.2);
+          
+          oscillator.start(startTime);
+          oscillator.stop(startTime + 0.2);
+        });
+      },
+
+      playBonus() {
+        this.init();
+        const now = this.audioContext.currentTime;
+        
+        const oscillator = this.audioContext.createOscillator();
+        const gainNode = this.audioContext.createGain();
+        
+        oscillator.connect(gainNode);
+        gainNode.connect(this.audioContext.destination);
+        
+        oscillator.frequency.setValueAtTime(600, now);
+        oscillator.frequency.exponentialRampToValueAtTime(1200, now + 0.1);
+        oscillator.type = 'sine';
+        
+        gainNode.gain.setValueAtTime(0.3 * this.masterVolume, now);
+        gainNode.gain.exponentialRampToValueAtTime(0.01, now + 0.1);
+        
+        oscillator.start(now);
+        oscillator.stop(now + 0.1);
+      },
+
+      setVolume(volume) {
+        this.masterVolume = Math.max(0, Math.min(1, volume));
+      },
+
+      toggleSound() {
+        this.soundEnabled = !this.soundEnabled;
+        return this.soundEnabled;
+      }
+    };
+    
+    // ==========================================
+    // 4. 设置管理 (Settings Manager)
+    // ==========================================
+    const SettingsManager = {
+      STORAGE_KEY: 'fruitwarp_settings',
+      
+      defaultSettings: {
+        volume: 70,
+        graphicsQuality: 'high',
+        particleEffects: 'high',
+        controlScheme: 'both',
+        sensitivity: 5,
+        autoStart: false,
+        showFPS: false
+      },
+      
+      settings: {},
+      
+      init() {
+        this.load();
+      },
+      
+      load() {
+        try {
+          const saved = localStorage.getItem(this.STORAGE_KEY);
+          this.settings = saved ? JSON.parse(saved) : { ...this.defaultSettings };
+          this.applySettings();
+        } catch (e) {
+          console.error('Failed to load settings:', e);
+          this.settings = { ...this.defaultSettings };
+        }
+      },
+      
+      save() {
+        try {
+          localStorage.setItem(this.STORAGE_KEY, JSON.stringify(this.settings));
+          this.applySettings();
+        } catch (e) {
+          console.error('Failed to save settings:', e);
+        }
+      },
+      
+      reset() {
+        this.settings = { ...this.defaultSettings };
+        this.save();
+        this.updateUI();
+      },
+      
+      applySettings() {
+        // 应用音量设置
+        if (AudioManager) {
+          AudioManager.setVolume(this.settings.volume / 100);
+        }
+        
+        // 应用图形质量设置
+        this.applyGraphicsSettings();
+        
+        // 应用操作设置
+        this.applyControlSettings();
+      },
+      
+      applyGraphicsSettings() {
+        // 根据图形质量调整游戏设置
+        const quality = this.settings.graphicsQuality;
+        const particleQuality = this.settings.particleEffects;
+        
+        // 可以在这里调整粒子数量、阴影质量等
+        if (quality === 'low') {
+          // 低质量设置
+          console.log('Applying low graphics settings');
+        } else if (quality === 'medium') {
+          // 中等质量设置
+          console.log('Applying medium graphics settings');
+        } else {
+          // 高质量设置
+          console.log('Applying high graphics settings');
+        }
+      },
+      
+      applyControlSettings() {
+        // 应用操作方式设置
+        console.log('Applying control settings:', this.settings.controlScheme);
+      },
+      
+      updateUI() {
+        // 更新设置界面的UI元素
+        const volumeSlider = document.getElementById('volumeSlider');
+        const volumeValue = document.getElementById('volumeValue');
+        const graphicsQuality = document.getElementById('graphicsQuality');
+        const particleEffects = document.getElementById('particleEffects');
+        const controlScheme = document.getElementById('controlScheme');
+        const sensitivity = document.getElementById('sensitivity');
+        const sensitivityValue = document.getElementById('sensitivityValue');
+        const autoStart = document.getElementById('autoStart');
+        const showFPS = document.getElementById('showFPS');
+        
+        if (volumeSlider) volumeSlider.value = this.settings.volume;
+        if (volumeValue) volumeValue.textContent = `${this.settings.volume}%`;
+        if (graphicsQuality) graphicsQuality.value = this.settings.graphicsQuality;
+        if (particleEffects) particleEffects.value = this.settings.particleEffects;
+        if (controlScheme) controlScheme.value = this.settings.controlScheme;
+        if (sensitivity) sensitivity.value = this.settings.sensitivity;
+        if (sensitivityValue) sensitivityValue.textContent = this.settings.sensitivity;
+        if (autoStart) autoStart.checked = this.settings.autoStart;
+        if (showFPS) showFPS.checked = this.settings.showFPS;
+      },
+      
+      get(key) {
+        return this.settings[key] || this.defaultSettings[key];
+      },
+      
+      set(key, value) {
+        this.settings[key] = value;
+      }
+    };
+
+    // ==========================================
+    // 2. DOM & UI
+    // ===========================================
+    const ui = {
+      score: document.getElementById('scoreDisplay'),
+      level: document.getElementById('levelDisplay'),
+      camDot: document.getElementById('camDot'),
+      camStatus: document.getElementById('camStatus'),
+      bladeStatus: document.getElementById('bladeStatus'),
+      inputSource: document.getElementById('inputSource'),
+      comboDisplay: document.getElementById('comboDisplay'),
+      comboCount: document.getElementById('comboCount'),
+      overlay: document.getElementById('overlay'),
+      gameOver: document.getElementById('gameOverScreen'),
+      deathReason: document.getElementById('deathReason'),
+      finalScore: document.getElementById('finalScoreDisplay'),
+      petBubble: document.getElementById('petBubble'),
+      camPreview: document.getElementById('camPreview')
+    };
+
+    function updateScore(add, isBonus = false) {
+      STATE.score += add;
+      if(STATE.score < 0) STATE.score = 0;
+      ui.score.textContent = STATE.score;
+
+      // 关卡升级检查（仅在关卡模式下）
+      if (STATE.gameMode === 'level') {
+        const currentLevel = CFG.LEVELS[STATE.levelIdx];
+        if(STATE.levelIdx < CFG.LEVELS.length - 1 && STATE.score >= currentLevel.targetScore){
+          STATE.levelIdx++;
+          updateLevelUI();
+          pet.emote('happy'); 
+          showPetMessage("升级啦!");
+        }
+      }
+    }
+
+    function updateLevelUI(){
+      const lvl = CFG.LEVELS[STATE.levelIdx];
+      ui.level.textContent = lvl.name;
+    }
+
+    function triggerCombo(count) {
+      ui.comboCount.textContent = count;
+      ui.comboDisplay.classList.add('show');
+      
+      // 添加连击等级样式
+      ui.comboDisplay.className = 'show'; // 重置所有类
+      if (count >= 20) {
+        ui.comboDisplay.classList.add('combo-20');
+      } else if (count >= 15) {
+        ui.comboDisplay.classList.add('combo-15');
+      } else if (count >= 10) {
+        ui.comboDisplay.classList.add('combo-10');
+      } else if (count >= 5) {
+        ui.comboDisplay.classList.add('combo-5');
+      }
+      
+      if (count >= 5) {
+        AudioManager.playCombo(count);
+        // 触发连击特效
+        spawnComboEffect(STATE.handPos.x, STATE.handPos.y, count);
+      }
+      
+      clearTimeout(STATE.comboTimer);
+      STATE.comboTimer = setTimeout(() => {
+        ui.comboDisplay.className = '';
+        STATE.combo = 0;
+      }, 1500); 
+    }
+
+    function showPetMessage(msg){
+      ui.petBubble.textContent = msg;
+      ui.petBubble.classList.add('show');
+      setTimeout(() => ui.petBubble.classList.remove('show'), 1500);
+    }
+
+    // ==========================================
+    // 3. Three.js 场景构建 (3D & Visuals)
+    // ==========================================
+    const canvas = document.getElementById('gl');
+    const renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true }); 
+    renderer.setClearColor(0x000000, 0);
+    const scene = new THREE.Scene();
+    // 雾效增强深邃感
+    scene.fog = new THREE.FogExp2(0x050510, 0.02);
+    
+    const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 100);
+    camera.position.z = 20;
+
+    // 灯光
+    const ambLight = new THREE.AmbientLight(0xffffff, 0.6);
+    scene.add(ambLight);
+    const dirLight = new THREE.DirectionalLight(0xffffff, 0.8);
+    dirLight.position.set(5, 10, 10);
+    scene.add(dirLight);
+
+    // 组
+    const particleGroup = new THREE.Group();
+    scene.add(particleGroup);
+    const objectGroup = new THREE.Group();
+    scene.add(objectGroup);
+    const bgGroup = new THREE.Group();
+    bgGroup.position.z = -10; 
+    scene.add(bgGroup);
+
+    // Resize Handle
+    function onResize() {
+      const h = window.innerHeight || 1;
+      const w = window.innerWidth || 1;
+      renderer.setSize(w, h);
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+      
+      const aspect = w / h;
+      CFG.ASPECT = Number.isFinite(aspect) ? aspect : 1.0;
+      
+      camera.left = -CFG.WORLD_Y * CFG.ASPECT;
+      camera.right = CFG.WORLD_Y * CFG.ASPECT;
+      camera.top = CFG.WORLD_Y;
+      camera.bottom = -CFG.WORLD_Y;
+      camera.updateProjectionMatrix();
+    }
+    window.addEventListener('resize', onResize);
+    onResize();
+    updateHistoryDisplay();
+    
+    // --- 星空背景 (Starfield) ---
+    function initStarfield() {
+      // 1. 远景星星 (不动或极慢)
+      const starsGeo = new THREE.BufferGeometry();
+      const starsCount = 1000;
+      const posArray = new Float32Array(starsCount * 3);
+      const colorArray = new Float32Array(starsCount * 3);
+      
+      // Safety aspect
+      let safeAspect = CFG.ASPECT || 1.0;
+      if(!Number.isFinite(safeAspect)) safeAspect = 1.0;
+
+      for(let i=0; i<starsCount; i++) {
+        const x = (Math.random() - 0.5) * 50 * safeAspect;
+        const y = (Math.random() - 0.5) * 50;
+        const z = -10 - Math.random() * 20;
+        posArray[i*3] = x;
+        posArray[i*3+1] = y;
+        posArray[i*3+2] = z;
+        
+        // 蓝紫色系
+        const c = new THREE.Color();
+        c.setHSL(Math.random() * 0.2 + 0.6, 0.8, Math.random() * 0.5 + 0.3);
+        colorArray[i*3] = c.r;
+        colorArray[i*3+1] = c.g;
+        colorArray[i*3+2] = c.b;
+      }
+      
+      starsGeo.setAttribute('position', new THREE.BufferAttribute(posArray, 3));
+      starsGeo.setAttribute('color', new THREE.BufferAttribute(colorArray, 3));
+      
+      const starsMat = new THREE.PointsMaterial({
+        size: 0.15, vertexColors: true, transparent: true, opacity: 0.8
+      });
+      const starField = new THREE.Points(starsGeo, starsMat);
+      scene.add(starField);
+
+      // 2. 近景飞逝粒子 (Warp effect)
+      const warpCount = 200;
+      const warpGeo = new THREE.BufferGeometry();
+      const warpPos = new Float32Array(warpCount * 3);
+      // init offscreen
+      for(let i=0; i<warpCount; i++) warpPos[i*3+1] = -999;
+      
+      warpGeo.setAttribute('position', new THREE.BufferAttribute(warpPos, 3));
+      const warpMat = new THREE.PointsMaterial({
+        color: 0xaaeeff, size: 0.2, transparent: true, opacity: 0.4
+      });
+      const warpField = new THREE.Points(warpGeo, warpMat);
+      // custom update logic needed
+      warpField.userData = { positions: warpPos, speeds: new Float32Array(warpCount) };
+      for(let i=0; i<warpCount; i++) warpField.userData.speeds[i] = 10 + Math.random() * 20;
+      
+      scene.add(warpField);
+      
+      return { starField, warpField };
+    }
+    let stars = initStarfield(); // Init immediately
+
+    // --- 3D 资源工厂 (Low Poly) ---
+    const textureLoader = new THREE.TextureLoader();
+    
+    const fruitTextures = {
+      apple: textureLoader.load('cute-kawaii-cartoon-red-apple-png.png'),
+      orange: textureLoader.load('cute-kawaii-orange-cartoon-character.png'),
+      banana: textureLoader.load('cute-kawaii-cartoon-banana-illustration.png'),
+      pineapple: textureLoader.load('cute-kawaii-cartoon-pineapple.png'),
+      strawberry: textureLoader.load('cute-kawaii-cartoon-strawberry-png.png'),
+      pear: textureLoader.load('image.png'),
+      peach: textureLoader.load('image.png'),
+      grapes: textureLoader.load('cute-kawaii-purple-grapes-cartoon.png'),
+      pineapple2: textureLoader.load('cute_kawaii_pineapple_cartoon.png'),
+      dragonfruit: textureLoader.load('kawaii-dragon-fruit-cartoon-character.png'),
+      dragonfruit2: textureLoader.load('cute-kawaii-dragon-fruit-cartoon-watercolor.png')
+    };
+    
+    const bombTextures = {
+      death: textureLoader.load('kawaii-pink-mushroom-cloud-bomb-character.png'),
+      penalty: textureLoader.load('kawaii-cute-nuclear-bomb-cartoon.png')
+    };
+    
+    const ponyTexture = textureLoader.load('cute-kawaii-cartoon-pineapple.png');
+    
+    const matLantern = new THREE.MeshStandardMaterial({ color: 0xff5533, emissive: 0xff2200, emissiveIntensity: 0.2, flatShading: true });
+    
+    const matInside = new THREE.MeshBasicMaterial({ color: 0xffffee });
+
+    const geoIco = new THREE.IcosahedronGeometry(1, 0); 
+    const geoHalf = new THREE.SphereGeometry(1, 8, 8, 0, Math.PI * 2, 0, Math.PI/2); 
+    const geoCap = new THREE.CircleGeometry(1, 8); 
+
+    function createFruitMesh(type) {
+      let fruitTexture;
+      if(type === 'apple') fruitTexture = fruitTextures.apple;
+      if(type === 'orange') fruitTexture = fruitTextures.orange;
+      if(type === 'banana') fruitTexture = fruitTextures.banana;
+      if(type === 'pineapple') fruitTexture = fruitTextures.pineapple;
+      if(type === 'strawberry') fruitTexture = fruitTextures.strawberry;
+      if(type === 'pear') fruitTexture = fruitTextures.pear;
+      if(type === 'peach') fruitTexture = fruitTextures.peach;
+      if(type === 'grapes') fruitTexture = fruitTextures.grapes;
+      if(type === 'pineapple2') fruitTexture = fruitTextures.pineapple2;
+      if(type === 'dragonfruit') fruitTexture = fruitTextures.dragonfruit;
+      if(type === 'dragonfruit2') fruitTexture = fruitTextures.dragonfruit2;
+
+      const spriteMat = new THREE.SpriteMaterial({ 
+        map: fruitTexture, 
+        transparent: true, 
+        alphaTest: 0.05,
+        depthWrite: false,
+        blending: THREE.NormalBlending
+      });
+      
+      const sprite = new THREE.Sprite(spriteMat);
+      
+      let scale = 2;
+      if(type === 'apple' || type === 'orange' || type === 'peach' || type === 'pear') {
+        scale = 2.5;
+      } else if(type === 'banana') {
+        scale = 3;
+      } else if(type === 'pineapple' || type === 'watermelon') {
+        scale = 2.8;
+      } else if(type === 'grapes' || type === 'kiwi') {
+        scale = 2.2;
+      } else if(type === 'dragonfruit' || type === 'dragonfruit2') {
+        scale = 2.4;
+      }
+      
+      sprite.scale.set(scale, scale, 1);
+      sprite.userData = { type: 'fruit', fruitType: type, radius: 1 };
+      return sprite;
+    }
+
+    function createBombMesh(type) {
+      const bombTexture = type === 'death' ? bombTextures.death : bombTextures.penalty;
+      
+      const spriteMat = new THREE.SpriteMaterial({ 
+        map: bombTexture, 
+        transparent: true, 
+        alphaTest: 0.05,
+        depthWrite: false,
+        blending: THREE.NormalBlending
+      });
+      
+      const sprite = new THREE.Sprite(spriteMat);
+      
+      let scale = 2.4;
+      if(type === 'death') {
+        scale = 3;
+      }
+      
+      sprite.scale.set(scale, scale, 1);
+      
+      const light = new THREE.PointLight(type === 'death' ? 0xff66cc : 0xff6600, 1, 5);
+      sprite.add(light);
+
+      sprite.userData = { type: 'bomb', bombType: type, radius: 1.2 };
+      return sprite;
+    }
+
+    function createLanternMesh() {
+      const group = new THREE.Group();
+      const mesh = new THREE.Mesh(new THREE.CylinderGeometry(0.8, 0.8, 1.2, 6), matLantern);
+      group.add(mesh);
+      group.userData = { type: 'prop', radius: 1 };
+      return group;
+    }
+
+    // --- 光刀 (Blade Trail) ---
+    const trailGeo = new THREE.PlaneGeometry(1, 1, CFG.TRAIL_LENGTH, 1);
+    const trailMat = new THREE.MeshBasicMaterial({ 
+      color: 0x00ffff, 
+      side: THREE.DoubleSide, 
+      transparent: true, 
+      opacity: 0.6,
+      blending: THREE.AdditiveBlending 
+    });
+    const bladeTrail = new THREE.Mesh(trailGeo, trailMat);
+    bladeTrail.frustumCulled = false; 
+    scene.add(bladeTrail);
+    
+    // 增加光标显示
+    const cursorGeo = new THREE.SphereGeometry(0.4, 8, 8);
+    const cursorMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.8 });
+    const cursorMesh = new THREE.Mesh(cursorGeo, cursorMat);
+    scene.add(cursorMesh);
+
+    const trailPositions = []; 
+
+    function updateBlade(x, y, dt) {
+      trailPositions.unshift({x, y});
+      if(trailPositions.length > CFG.TRAIL_LENGTH) trailPositions.pop();
+
+      const positions = bladeTrail.geometry.attributes.position.array;
+      for(let i=0; i < trailPositions.length - 1; i++){
+        const curr = trailPositions[i];
+        const next = trailPositions[i+1];
+        
+        const dx = next.x - curr.x;
+        const dy = next.y - curr.y;
+        const len = Math.sqrt(dx*dx + dy*dy);
+        if(len === 0) continue;
+        
+        const nx = -dy / len;
+        const ny = dx / len;
+
+        // 根据连击数和速度调整宽度
+        const speed = len / dt;
+        const baseWidth = 0.2;
+        const speedMultiplier = Math.min(2.0, speed / 50);
+        const comboMultiplier = 1 + Math.min(1.5, STATE.combo / 10);
+        const width = baseWidth * speedMultiplier * comboMultiplier;
+        const taper = 1 - (i / CFG.TRAIL_LENGTH); 
+
+        const idx = i * 6; 
+        
+        positions[idx] = curr.x + nx * width * taper;
+        positions[idx+1] = curr.y + ny * width * taper;
+        positions[idx+2] = 0;
+
+        positions[idx+3] = curr.x - nx * width * taper;
+        positions[idx+4] = curr.y - ny * width * taper;
+        positions[idx+5] = 0;
+      }
+      bladeTrail.geometry.attributes.position.needsUpdate = true;
+      bladeTrail.geometry.computeBoundingSphere(); 
+
+      // 动态颜色效果
+      const color = new THREE.Color();
+      if(STATE.combo > 15) {
+        // 高连击：红色渐变
+        const comboRatio = Math.min(1.0, (STATE.combo - 15) / 10);
+        color.setHex(0xff0000).lerp(new THREE.Color(0xffff00), 1 - comboRatio);
+      } else if(STATE.combo > 10) {
+        // 中等连击：橙色
+        color.setHex(0xffaa00);
+      } else if(STATE.combo > 5) {
+        // 低连击：黄色
+        color.setHex(0xffff00);
+      } else {
+        // 普通：青色
+        color.setHex(0x00ffff);
+      }
+      bladeTrail.material.color.lerp(color, 0.1);
+      
+      // 动态透明度
+      const opacity = 0.6 + Math.sin(Date.now() * 0.005) * 0.1;
+      bladeTrail.material.opacity = opacity;
+      
+      // 生成刀光轨迹粒子
+      if (STATE.isBladeOn && trailPositions.length > 1) {
+        spawnBladeTrailParticles(trailPositions[0].x, trailPositions[0].y, color);
+      }
+    }
+    
+    // 刀光轨迹粒子
+    function spawnBladeTrailParticles(x, y, color) {
+      const particleQuality = SettingsManager.get('particleEffects');
+      if (particleQuality === 'low') return; // 低质量下不显示轨迹粒子
+      
+      // 随机生成粒子
+      if (Math.random() > 0.7) {
+        const size = 0.1 + Math.random() * 0.15;
+        const geo = Math.random() > 0.5 ? particleGeo : dropGeo;
+        const mat = new THREE.MeshBasicMaterial({ 
+          color: color.getHex(), 
+          transparent: true,
+          blending: THREE.AdditiveBlending
+        });
+        
+        const mesh = new THREE.Mesh(geo, mat);
+        mesh.position.set(x + (Math.random() - 0.5) * 0.5, y + (Math.random() - 0.5) * 0.5, 0);
+        
+        const angle = Math.random() * Math.PI * 2;
+        const speed = 2 + Math.random() * 4;
+        
+        mesh.userData = {
+          vx: Math.cos(angle) * speed,
+          vy: Math.sin(angle) * speed,
+          life: 0.5,
+          maxLife: 0.5,
+          rotationSpeed: (Math.random() - 0.5) * 15,
+          size: size,
+          isBladeParticle: true
+        };
+        
+        mesh.scale.setScalar(size);
+        mesh.material.opacity = 0.8;
+        
+        particleGroup.add(mesh);
+        particles.push(mesh);
+      }
+    }
+
+    // --- 粒子特效 (Particles) ---
+    const particles = [];
+    const juiceDrops = [];
+    const flashEffects = [];
+    const trailEffects = [];
+    
+    const particleGeo = new THREE.BoxGeometry(0.15, 0.15, 0.15);
+    const dropGeo = new THREE.SphereGeometry(0.08, 8, 8);
+    const flashGeo = new THREE.CircleGeometry(0.8, 16);
+    const starGeo = new THREE.CircleGeometry(0.1, 5); // 星形粒子
+    const triangleGeo = new THREE.CircleGeometry(0.12, 3); // 三角形粒子
+    
+    function spawnParticles(x, y, colorHex, count=10) {
+      // 根据图形质量调整粒子数量
+      const particleQuality = SettingsManager.get('particleEffects');
+      let adjustedCount = count;
+      
+      if (particleQuality === 'low') {
+        adjustedCount = Math.max(1, Math.floor(count * 0.5));
+      } else if (particleQuality === 'medium') {
+        adjustedCount = Math.floor(count * 0.8);
+      }
+      
+      // 为粒子添加颜色变化
+      const baseColor = new THREE.Color(colorHex);
+      
+      for(let i=0; i<adjustedCount; i++){
+        const size = 0.1 + Math.random() * 0.2;
+        
+        // 增加粒子类型多样性
+        let geo;
+        const particleType = Math.random();
+        if (particleType > 0.7) {
+          geo = dropGeo; // 水滴形
+        } else if (particleType > 0.4) {
+          geo = particleGeo; // 方形
+        } else if (particleType > 0.2) {
+          geo = starGeo; // 星形
+        } else {
+          geo = triangleGeo; // 三角形
+        }
+        
+        // 随机颜色变化
+        const randomColor = baseColor.clone();
+        randomColor.offsetHSL((Math.random() - 0.5) * 0.2, 0.1, (Math.random() - 0.5) * 0.2);
+        
+        const mat = new THREE.MeshBasicMaterial({ 
+          color: randomColor.getHex(), 
+          transparent: true,
+          blending: THREE.AdditiveBlending
+        });
+        
+        const mesh = new THREE.Mesh(geo, mat);
+        
+        mesh.position.set(x + (Math.random() - 0.5) * 0.5, y + (Math.random() - 0.5) * 0.5, 0);
+        
+        const angle = Math.random() * Math.PI * 2;
+        const speed = 3 + Math.random() * 12;
+        
+        mesh.userData = {
+          vx: Math.cos(angle) * speed,
+          vy: Math.sin(angle) * speed,
+          life: 1.0,
+          maxLife: 1.0,
+          rotationSpeed: (Math.random() - 0.5) * 10,
+          size: size,
+          baseColor: randomColor.getHex(),
+          glow: 0.8 + Math.random() * 0.4 // 发光强度
+        };
+        
+        mesh.scale.setScalar(size);
+        mesh.material.opacity = 0.8 + Math.random() * 0.2;
+        
+        // 初始旋转
+        mesh.rotation.set(Math.random() * Math.PI, Math.random() * Math.PI, Math.random() * Math.PI);
+        
+        particleGroup.add(mesh);
+        particles.push(mesh);
+      }
+      
+      spawnJuiceDrops(x, y, colorHex, Math.floor(count / 2));
+    }
+    
+    function spawnJuiceDrops(x, y, colorHex, count=5) {
+      // 根据图形质量调整果汁滴数量
+      const particleQuality = SettingsManager.get('particleEffects');
+      let adjustedCount = count;
+      
+      if (particleQuality === 'low') {
+        adjustedCount = Math.max(1, Math.floor(count * 0.5));
+      } else if (particleQuality === 'medium') {
+        adjustedCount = Math.floor(count * 0.8);
+      }
+      
+      // 为果汁滴添加颜色变化
+      const baseColor = new THREE.Color(colorHex);
+      
+      for(let i=0; i<adjustedCount; i++){
+        // 随机颜色变化
+        const randomColor = baseColor.clone();
+        randomColor.offsetHSL(0, 0, (Math.random() - 0.5) * 0.3);
+        
+        const mat = new THREE.MeshBasicMaterial({ 
+          color: randomColor.getHex(), 
+          transparent: true,
+          blending: THREE.AdditiveBlending
+        });
+        
+        const mesh = new THREE.Mesh(dropGeo, mat);
+        
+        mesh.position.set(x + (Math.random() - 0.5) * 1.5, y + (Math.random() - 0.5) * 1.5, 0);
+        
+        const angle = Math.random() * Math.PI * 2;
+        const speed = 2 + Math.random() * 6;
+        
+        mesh.userData = {
+          vx: Math.cos(angle) * speed,
+          vy: Math.sin(angle) * speed,
+          life: 1.5,
+          maxLife: 1.5,
+          isDrop: true,
+          size: 0.1 + Math.random() * 0.15,
+          baseColor: randomColor.getHex(),
+          gravity: 0.2 // 重力效果
+        };
+        
+        mesh.scale.setScalar(mesh.userData.size);
+        mesh.material.opacity = 0.9;
+        
+        particleGroup.add(mesh);
+        juiceDrops.push(mesh);
+      }
+    }
+    
+    function spawnFlash(x, y, colorHex) {
+      const mat = new THREE.MeshBasicMaterial({ 
+        color: colorHex, 
+        transparent: true,
+        side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending
+      });
+      
+      const mesh = new THREE.Mesh(flashGeo, mat);
+      mesh.position.set(x, y, 0.1);
+      
+      mesh.userData = {
+        life: 0.3,
+        maxLife: 0.3,
+        scale: 1.0
+      };
+      
+      mesh.scale.setScalar(1.0);
+      mesh.material.opacity = 1.0;
+      
+      particleGroup.add(mesh);
+      flashEffects.push(mesh);
+    }
+    
+    function spawnComboEffect(x, y, comboCount) {
+      // 根据图形质量和连击数调整粒子数量
+      const particleQuality = SettingsManager.get('particleEffects');
+      let baseParticleCount = 8;
+      
+      // 根据连击数增加粒子数量
+      if (comboCount >= 20) {
+        baseParticleCount = 20;
+      } else if (comboCount >= 15) {
+        baseParticleCount = 15;
+      } else if (comboCount >= 10) {
+        baseParticleCount = 12;
+      } else if (comboCount >= 5) {
+        baseParticleCount = 8;
+      }
+      
+      let particleCount = baseParticleCount;
+      if (particleQuality === 'low') {
+        particleCount = Math.max(4, Math.floor(baseParticleCount * 0.5));
+      } else if (particleQuality === 'medium') {
+        particleCount = Math.floor(baseParticleCount * 0.8);
+      }
+      
+      // 连击颜色配置
+      const colors = {
+        5: { base: 0xffff00, glow: 0xffff88 },    // 黄色
+        10: { base: 0xffaa00, glow: 0xffff88 },   // 橙色
+        15: { base: 0xff5500, glow: 0xffaa88 },   // 深橙色
+        20: { base: 0xff0000, glow: 0xff8888 }    // 红色
+      };
+      
+      let colorConfig = colors[5];
+      if (comboCount >= 20) {
+        colorConfig = colors[20];
+      } else if (comboCount >= 15) {
+        colorConfig = colors[15];
+      } else if (comboCount >= 10) {
+        colorConfig = colors[10];
+      }
+      
+      // 生成连击特效粒子
+      for (let i = 0; i < particleCount; i++){
+        const size = 0.2 + Math.random() * 0.3;
+        
+        // 随机粒子形状
+        let geo;
+        const particleType = Math.random();
+        if (particleType > 0.7) {
+          geo = dropGeo; // 水滴形
+        } else if (particleType > 0.4) {
+          geo = starGeo; // 星形
+        } else if (particleType > 0.2) {
+          geo = triangleGeo; // 三角形
+        } else {
+          geo = particleGeo; // 方形
+        }
+        
+        // 颜色变化
+        const baseColor = new THREE.Color(colorConfig.base);
+        const glowColor = new THREE.Color(colorConfig.glow);
+        const randomColor = baseColor.clone().lerp(glowColor, Math.random());
+        
+        const mat = new THREE.MeshBasicMaterial({ 
+          color: randomColor.getHex(), 
+          transparent: true,
+          blending: THREE.AdditiveBlending
+        });
+        
+        const mesh = new THREE.Mesh(geo, mat);
+        mesh.position.set(x + (Math.random() - 0.5) * 1, y + (Math.random() - 0.5) * 1, 0);
+        
+        const angle = Math.random() * Math.PI * 2;
+        const speed = 8 + Math.random() * 12;
+        
+        mesh.userData = {
+          vx: Math.cos(angle) * speed,
+          vy: Math.sin(angle) * speed,
+          life: 1.2,
+          maxLife: 1.2,
+          rotationSpeed: (Math.random() - 0.5) * 20,
+          size: size,
+          baseColor: baseColor.getHex(),
+          glowColor: glowColor.getHex(),
+          isCombo: true
+        };
+        
+        mesh.scale.setScalar(size);
+        mesh.material.opacity = 0.9;
+        
+        // 初始旋转
+        mesh.rotation.set(Math.random() * Math.PI, Math.random() * Math.PI, Math.random() * Math.PI);
+        
+        particleGroup.add(mesh);
+        particles.push(mesh);
+      }
+      
+      // 生成中心闪光
+      spawnFlash(x, y, colorConfig.base);
+      
+      // 生成连击光环效果
+      spawnComboAura(x, y, comboCount, colorConfig);
+    }
+    
+    // 连击光环效果
+    function spawnComboAura(x, y, comboCount, colorConfig) {
+      const particleQuality = SettingsManager.get('particleEffects');
+      if (particleQuality === 'low') return; // 低质量下不显示光环
+      
+      const auraSegments = 8;
+      const auraRadius = 1.0 + (comboCount / 20);
+      
+      for (let i = 0; i < auraSegments; i++) {
+        const angle = (i / auraSegments) * Math.PI * 2;
+        const posX = x + Math.cos(angle) * auraRadius;
+        const posY = y + Math.sin(angle) * auraRadius;
+        
+        const size = 0.15 + Math.random() * 0.15;
+        const geo = starGeo;
+        
+        const baseColor = new THREE.Color(colorConfig.base);
+        const glowColor = new THREE.Color(colorConfig.glow);
+        const randomColor = baseColor.clone().lerp(glowColor, Math.random());
+        
+        const mat = new THREE.MeshBasicMaterial({ 
+          color: randomColor.getHex(), 
+          transparent: true,
+          blending: THREE.AdditiveBlending
+        });
+        
+        const mesh = new THREE.Mesh(geo, mat);
+        mesh.position.set(posX, posY, 0);
+        
+        const speed = 2 + Math.random() * 4;
+        const direction = new THREE.Vector2(
+          Math.cos(angle) * speed,
+          Math.sin(angle) * speed
+        );
+        
+        mesh.userData = {
+          vx: direction.x,
+          vy: direction.y,
+          life: 0.8,
+          maxLife: 0.8,
+          rotationSpeed: (Math.random() - 0.5) * 15,
+          size: size,
+          isAura: true
+        };
+        
+        mesh.scale.setScalar(size);
+        mesh.material.opacity = 0.8;
+        
+        particleGroup.add(mesh);
+        particles.push(mesh);
+      }
+    }
+    
+    function spawnExplosion(x, y) {
+      // 爆炸粒子效果
+      for (let i = 0; i < 20; i++) {
+        const size = 0.15 + Math.random() * 0.25;
+        const geo = Math.random() > 0.5 ? particleGeo : dropGeo;
+        const mat = new THREE.MeshBasicMaterial({ 
+          color: 0xffff00 + Math.floor(Math.random() * 0xff), 
+          transparent: true,
+          blending: THREE.AdditiveBlending
+        });
+        
+        const mesh = new THREE.Mesh(geo, mat);
+        mesh.position.set(x, y, 0);
+        
+        const angle = Math.random() * Math.PI * 2;
+        const speed = 10 + Math.random() * 15;
+        
+        mesh.userData = {
+          vx: Math.cos(angle) * speed,
+          vy: Math.sin(angle) * speed,
+          life: 0.8,
+          maxLife: 0.8,
+          rotationSpeed: (Math.random() - 0.5) * 20,
+          size: size
+        };
+        
+        mesh.scale.setScalar(size);
+        mesh.material.opacity = 1.0;
+        
+        particleGroup.add(mesh);
+        particles.push(mesh);
+      }
+      
+      // 爆炸闪光
+      spawnFlash(x, y, 0xffffff);
+      
+      // 播放爆炸音效
+      AudioManager.playBombExplosion(false);
+    }
+    
+    function explodeNearbyObjects(position, radius) {
+      for (let obj of objects) {
+        if (obj.userData.isDebris) continue;
+        
+        const dist = obj.position.distanceTo(position);
+        if (dist < radius) {
+          // 计算爆炸方向
+          const direction = new THREE.Vector3()
+            .subVectors(obj.position, position)
+            .normalize();
+          
+          // 应用爆炸力
+          const force = (radius - dist) / radius * 15;
+          obj.userData.vx += direction.x * force;
+          obj.userData.vy += direction.y * force + 5; // 额外的向上力
+          
+          // 震动效果
+          if (obj.userData.type === 'fruit') {
+            spawnParticles(obj.position.x, obj.position.y, 0xffffff, 3);
+          }
+        }
+      }
+    }
+    
+    function spawnRainbowEffect(x, y) {
+      const colors = [0xff0000, 0xff7f00, 0xffff00, 0x00ff00, 0x0000ff, 0x4b0082, 0x9400d3];
+      
+      // 彩虹粒子
+      for (let i = 0; i < 15; i++) {
+        const size = 0.1 + Math.random() * 0.2;
+        const geo = Math.random() > 0.5 ? particleGeo : dropGeo;
+        const color = colors[i % colors.length];
+        const mat = new THREE.MeshBasicMaterial({ 
+          color: color, 
+          transparent: true,
+          blending: THREE.AdditiveBlending
+        });
+        
+        const mesh = new THREE.Mesh(geo, mat);
+        mesh.position.set(x + (Math.random() - 0.5) * 1, y + (Math.random() - 0.5) * 1, 0);
+        
+        const angle = Math.random() * Math.PI * 2;
+        const speed = 6 + Math.random() * 10;
+        
+        mesh.userData = {
+          vx: Math.cos(angle) * speed,
+          vy: Math.sin(angle) * speed,
+          life: 1.2,
+          maxLife: 1.2,
+          rotationSpeed: (Math.random() - 0.5) * 15,
+          size: size
+        };
+        
+        mesh.scale.setScalar(size);
+        mesh.material.opacity = 0.9;
+        
+        particleGroup.add(mesh);
+        particles.push(mesh);
+      }
+      
+      // 中心闪光
+      spawnFlash(x, y, 0xffffff);
+    }
+
+    // ==========================================
+    // 4. 游戏逻辑 (Game Loop)
+    // ==========================================
+    const objects = []; 
+
+    function spawnObject() {
+      if(!STATE.playing) return;
+      
+      let lvl;
+      if (STATE.gameMode === 'endless') {
+        const gameTime = (Date.now() - STATE.gameStartTime) / 1000;
+        const stages = CFG.ENDLESS[STATE.difficulty].stages;
+        let currentStage = stages[0];
+        for (let i = stages.length - 1; i >= 0; i--) {
+          if (gameTime >= stages[i].time) {
+            currentStage = stages[i];
+            break;
+          }
+        }
+        lvl = currentStage;
+      } else if (STATE.gameMode === 'practice') {
+        const practiceConfig = CFG.PRACTICE[STATE.practiceMode.type] || CFG.PRACTICE.basic;
+        lvl = {
+          spawnRate: practiceConfig.density,
+          gravityScale: 1.0,
+          bombChance: 0,
+          bombType: 'none',
+          speedMultiplier: practiceConfig.speed
+        };
+      } else if (STATE.gameMode === 'boss') {
+        lvl = {
+          spawnRate: 0.5,
+          gravityScale: 1.0,
+          bombChance: 0.1,
+          bombType: 'penalty',
+          speedMultiplier: 1.0
+        };
+        console.log('Boss mode spawning object, spawnRate:', lvl.spawnRate);
+      } else {
+        lvl = CFG.LEVELS[STATE.levelIdx];
+      }
+      
+      const aspectW = CFG.WORLD_Y * CFG.ASPECT;
+      
+      const r = Math.random();
+      let type = 'fruit';
+      let bombType = 'none';
+      
+      if (STATE.gameMode === 'endless') {
+        if (r < lvl.deathChance) {
+          type = 'bomb';
+          bombType = 'death';
+        } else if (r < lvl.deathChance + lvl.bombChance) {
+          type = 'bomb';
+          bombType = 'penalty';
+        } else {
+          type = 'fruit';
+        }
+      } else if (STATE.gameMode === 'practice') {
+        type = 'fruit';
+        bombType = 'none';
+      } else if (STATE.gameMode === 'boss') {
+        if (r < lvl.bombChance) {
+          type = 'bomb';
+          bombType = 'penalty';
+        } else {
+          type = 'fruit';
+        }
+      } else {
+        if (r < lvl.bombChance && lvl.bombType !== 'none') {
+          type = 'bomb';
+          bombType = lvl.bombType;
+        } else {
+          type = 'fruit';
+        }
+      }
+
+      let mesh;
+      let isSpecial = false;
+      let specialType = null;
+      
+      // 特殊水果生成概率
+      let specialChance = 0.08;
+      
+      if (STATE.gameMode === 'practice') {
+        const specialSetting = STATE.practiceMode.special;
+        if (specialSetting === 'only') {
+          specialChance = 1.0;
+        } else if (specialSetting === 'none') {
+          specialChance = 0.0;
+        }
+      }
+      
+      if (type === 'bomb') {
+        mesh = createBombMesh(bombType);
+      } else {
+        // 只使用存在的纹理文件
+        let fTypes = ['apple', 'orange', 'banana', 'pineapple', 'strawberry', 'pear', 'grapes', 'pineapple2', 'dragonfruit', 'dragonfruit2'];
+        
+        // 火焰菠萝Boss模式特殊处理：增加菠萝的出现频率
+        let isPineappleBoss = STATE.gameMode === 'boss' && STATE.bossMode.currentBoss === 'pineapple';
+        if (isPineappleBoss) {
+          // 火焰菠萝Boss模式：增加菠萝的出现概率
+          fTypes = ['pineapple', 'pineapple2', 'apple', 'orange', 'banana', 'pineapple', 'pineapple2', 'grapes', 'pineapple', 'pineapple2'];
+          // 增加特殊水果的概率
+          specialChance = 0.15;
+        }
+        
+        // 决定是否生成特殊水果
+        if (Math.random() < specialChance) {
+          isSpecial = true;
+          const specialTypes = ['giant', 'explosive', 'rainbow'];
+          specialType = specialTypes[Math.floor(Math.random() * specialTypes.length)];
+        }
+        
+        if (isSpecial && specialType === 'giant') {
+          // 巨型水果
+          let fruitType;
+          if (isPineappleBoss) {
+            // 火焰菠萝Boss模式：优先生成巨型菠萝
+            const pineappleTypes = ['pineapple', 'pineapple2'];
+            fruitType = pineappleTypes[Math.floor(Math.random() * pineappleTypes.length)];
+          } else {
+            fruitType = fTypes[Math.floor(Math.random() * fTypes.length)];
+          }
+          mesh = createFruitMesh(fruitType);
+          mesh.scale.setScalar(1.8); // 放大
+          mesh.userData = {
+            type: 'fruit',
+            fruitType: fruitType,
+            special: 'giant',
+            health: 3, // 需要切3次
+            maxHealth: 3,
+            points: 50, // 高分值
+            radius: 1.8, // 调整碰撞半径
+            vx: (Math.random() - 0.5) * 12 * lvl.speedMultiplier,
+            vy: 8 + Math.random() * 4
+          };
+        } else if (isSpecial && specialType === 'explosive') {
+          // 爆炸水果
+          let fruitType;
+          if (isPineappleBoss) {
+            // 火焰菠萝Boss模式：优先生成爆炸菠萝
+            const pineappleTypes = ['pineapple', 'pineapple2'];
+            fruitType = pineappleTypes[Math.floor(Math.random() * pineappleTypes.length)];
+          } else {
+            fruitType = fTypes[Math.floor(Math.random() * fTypes.length)];
+          }
+          mesh = createFruitMesh(fruitType);
+          mesh.scale.setScalar(1.3); // 稍微放大
+          mesh.userData = {
+            type: 'fruit',
+            fruitType: fruitType,
+            special: 'explosive',
+            points: 30,
+            radius: 1.3, // 调整碰撞半径
+            vx: (Math.random() - 0.5) * 10 * lvl.speedMultiplier,
+            vy: 6 + Math.random() * 3
+          };
+        } else if (isSpecial && specialType === 'rainbow') {
+          // 彩虹水果（发光的菠萝）
+          let fruitType;
+          if (isPineappleBoss) {
+            // 火焰菠萝Boss模式：优先生成发光菠萝
+            const pineappleTypes = ['pineapple', 'pineapple2'];
+            fruitType = pineappleTypes[Math.floor(Math.random() * pineappleTypes.length)];
+          } else {
+            fruitType = fTypes[Math.floor(Math.random() * fTypes.length)];
+          }
+          mesh = createFruitMesh(fruitType);
+          mesh.userData = {
+            type: 'fruit',
+            fruitType: fruitType,
+            special: 'rainbow',
+            points: 40,
+            radius: 1.0, // 保持正常碰撞半径
+            vx: (Math.random() - 0.5) * 10 * lvl.speedMultiplier,
+            vy: 6 + Math.random() * 3,
+            colorIndex: 0,
+            colors: [0xff0000, 0xff7f00, 0xffff00, 0x00ff00, 0x0000ff, 0x4b0082, 0x9400d3]
+          };
+        } else {
+          // 普通水果
+          let fruitType;
+          if (isPineappleBoss) {
+            // 火焰菠萝Boss模式：增加菠萝的出现概率
+            const pineappleTypes = ['pineapple', 'pineapple2', 'apple', 'orange', 'banana'];
+            fruitType = pineappleTypes[Math.floor(Math.random() * pineappleTypes.length)];
+          } else {
+            fruitType = fTypes[Math.floor(Math.random() * fTypes.length)];
+          }
+          mesh = createFruitMesh(fruitType);
+          
+          // 火焰菠萝Boss模式：只对菠萝类型应用大小变化
+          let scale = 1.0;
+          if (isPineappleBoss && (fruitType === 'pineapple' || fruitType === 'pineapple2')) {
+            // 只对菠萝应用大小变化
+            const rand = Math.random();
+            if (rand < 0.3) {
+              // 30%的概率生成小菠萝
+              scale = 0.7;
+            } else if (rand < 0.5) {
+              // 20%的概率生成中菠萝
+              scale = 1.3;
+            }
+            // 50%的概率生成正常大小的菠萝
+            mesh.scale.setScalar(scale);
+          }
+          
+          mesh.userData = {
+            type: 'fruit',
+            fruitType: fruitType,
+            points: 10,
+            radius: 1.0 * scale, // 根据大小调整碰撞半径
+            vx: (Math.random() - 0.5) * 10 * lvl.speedMultiplier,
+            vy: 6 + Math.random() * 3
+          };
+        }
+      }
+
+      const x = (Math.random() - 0.5) * 2 * (aspectW - 1);
+      const y = -CFG.WORLD_Y + 1;
+      mesh.position.set(x, y, 0);
+
+      const speedMultiplier = STATE.gameMode === 'endless' ? lvl.speedMultiplier : 1;
+      const vx = (-x * 0.2 + (Math.random()-0.5) * 1.5) * speedMultiplier; 
+      const vy = (12 + Math.random() * 4) * Math.sqrt(STATE.gameMode === 'endless' ? 1.0 : lvl.gravityScale) * speedMultiplier; 
+
+      mesh.userData.vx = vx;
+      mesh.userData.vy = vy;
+
+      objectGroup.add(mesh);
+      objects.push(mesh);
+      
+      // 为特殊水果添加入场动画
+      if (isSpecial && specialType) {
+        spawnSpecialFruitEntrance(x, y, specialType);
+      }
+    }
+    
+    // 特殊水果入场动画
+    function spawnSpecialFruitEntrance(x, y, specialType) {
+      const particleQuality = SettingsManager.get('particleEffects');
+      let particleCount = 15;
+      
+      if (particleQuality === 'low') {
+        particleCount = 8;
+      } else if (particleQuality === 'medium') {
+        particleCount = 12;
+      }
+      
+      switch (specialType) {
+        case 'giant':
+          // 巨型水果入场动画：金色光芒
+          for (let i = 0; i < particleCount; i++) {
+            const size = 0.2 + Math.random() * 0.3;
+            const geo = starGeo;
+            const mat = new THREE.MeshBasicMaterial({ 
+              color: 0xffff00 + Math.floor(Math.random() * 0xff), 
+              transparent: true,
+              blending: THREE.AdditiveBlending
+            });
+            
+            const mesh = new THREE.Mesh(geo, mat);
+            mesh.position.set(x + (Math.random() - 0.5) * 2, y + (Math.random() - 0.5) * 2, 0);
+            
+            const angle = Math.random() * Math.PI * 2;
+            const speed = 6 + Math.random() * 8;
+            
+            mesh.userData = {
+              vx: Math.cos(angle) * speed,
+              vy: Math.sin(angle) * speed,
+              life: 1.0,
+              maxLife: 1.0,
+              rotationSpeed: (Math.random() - 0.5) * 15,
+              size: size,
+              isEntrance: true
+            };
+            
+            mesh.scale.setScalar(size);
+            mesh.material.opacity = 0.9;
+            
+            particleGroup.add(mesh);
+            particles.push(mesh);
+          }
+          
+          // 中心闪光
+          spawnFlash(x, y, 0xffffff);
+          break;
+          
+        case 'explosive':
+          // 爆炸水果入场动画：火花效果
+          for (let i = 0; i < particleCount; i++) {
+            const size = 0.15 + Math.random() * 0.25;
+            const geo = particleGeo;
+            const mat = new THREE.MeshBasicMaterial({ 
+              color: 0xff5500 + Math.floor(Math.random() * 0xff), 
+              transparent: true,
+              blending: THREE.AdditiveBlending
+            });
+            
+            const mesh = new THREE.Mesh(geo, mat);
+            mesh.position.set(x + (Math.random() - 0.5) * 2, y + (Math.random() - 0.5) * 2, 0);
+            
+            const angle = Math.random() * Math.PI * 2;
+            const speed = 8 + Math.random() * 10;
+            
+            mesh.userData = {
+              vx: Math.cos(angle) * speed,
+              vy: Math.sin(angle) * speed,
+              life: 0.8,
+              maxLife: 0.8,
+              rotationSpeed: (Math.random() - 0.5) * 20,
+              size: size,
+              isEntrance: true
+            };
+            
+            mesh.scale.setScalar(size);
+            mesh.material.opacity = 0.9;
+            
+            particleGroup.add(mesh);
+            particles.push(mesh);
+          }
+          
+          // 中心闪光
+          spawnFlash(x, y, 0xff5500);
+          break;
+          
+        case 'rainbow':
+          // 彩虹水果入场动画：彩虹色效果
+          const rainbowColors = [0xff0000, 0xff7f00, 0xffff00, 0x00ff00, 0x0000ff, 0x4b0082, 0x9400d3];
+          
+          for (let i = 0; i < particleCount; i++) {
+            const size = 0.2 + Math.random() * 0.3;
+            const geo = dropGeo;
+            const color = rainbowColors[i % rainbowColors.length];
+            const mat = new THREE.MeshBasicMaterial({ 
+              color: color, 
+              transparent: true,
+              blending: THREE.AdditiveBlending
+            });
+            
+            const mesh = new THREE.Mesh(geo, mat);
+            mesh.position.set(x + (Math.random() - 0.5) * 2, y + (Math.random() - 0.5) * 2, 0);
+            
+            const angle = Math.random() * Math.PI * 2;
+            const speed = 6 + Math.random() * 8;
+            
+            mesh.userData = {
+              vx: Math.cos(angle) * speed,
+              vy: Math.sin(angle) * speed,
+              life: 1.2,
+              maxLife: 1.2,
+              rotationSpeed: (Math.random() - 0.5) * 15,
+              size: size,
+              isEntrance: true
+            };
+            
+            mesh.scale.setScalar(size);
+            mesh.material.opacity = 0.9;
+            
+            particleGroup.add(mesh);
+            particles.push(mesh);
+          }
+          
+          // 中心闪光
+          spawnFlash(x, y, 0xffffff);
+          break;
+      }
+    }
+
+    function splitObject(obj, normal) {
+      objectGroup.remove(obj);
+      const idx = objects.indexOf(obj);
+      if(idx > -1) objects.splice(idx, 1);
+
+      if(obj.userData.type === 'fruit') {
+        const fruitType = obj.userData.fruitType;
+        const color = getFruitColor(fruitType);
+        
+        // 增加粒子效果数量和多样性
+        spawnParticles(obj.position.x, obj.position.y, color, 20);
+        
+        // 增加果汁飞溅效果
+        spawnJuiceDrops(obj.position.x, obj.position.y, color, 15);
+        
+        // 增加闪光效果
+        spawnFlash(obj.position.x, obj.position.y, color);
+        
+        // 添加果肉碎片效果
+        spawnFruitFragments(obj.position.x, obj.position.y, color);
+        
+        const half1 = new THREE.Sprite(new THREE.SpriteMaterial({ 
+          map: fruitTextures[fruitType], 
+          transparent: true,
+          opacity: 0.9
+        }));
+        half1.scale.set(1.5, 1.5, 1);
+        half1.position.copy(obj.position);
+        half1.userData = { 
+          vx: obj.userData.vx + 3 + Math.random() * 2, 
+          vy: obj.userData.vy + 2 + Math.random() * 2,
+          isDebris: true,
+          life: 1.0,
+          rotationSpeed: (Math.random() - 0.5) * 10
+        };
+        
+        const half2 = new THREE.Sprite(new THREE.SpriteMaterial({ 
+          map: fruitTextures[fruitType], 
+          transparent: true,
+          opacity: 0.9
+        }));
+        half2.scale.set(1.5, 1.5, 1);
+        half2.position.copy(obj.position);
+        half2.userData = { 
+          vx: obj.userData.vx - 3 - Math.random() * 2, 
+          vy: obj.userData.vy + 2 + Math.random() * 2,
+          isDebris: true,
+          life: 1.0,
+          rotationSpeed: (Math.random() - 0.5) * 10
+        };
+
+        objectGroup.add(half1);
+        objectGroup.add(half2);
+        objects.push(half1);
+        objects.push(half2);
+      } else if (obj.userData.type === 'prop') {
+        spawnParticles(obj.position.x, obj.position.y, 0xff5533, 15);
+        updateScore(5, true); 
+        showPetMessage("好耶!");
+      }
+    }
+    
+    // 果肉碎片效果
+    function spawnFruitFragments(x, y, colorHex) {
+      // 根据图形质量调整碎片数量
+      const particleQuality = SettingsManager.get('particleEffects');
+      let fragmentCount = 8;
+      
+      if (particleQuality === 'low') {
+        fragmentCount = 4;
+      } else if (particleQuality === 'medium') {
+        fragmentCount = 6;
+      }
+      
+      // 为碎片添加颜色变化
+      const baseColor = new THREE.Color(colorHex);
+      
+      for(let i=0; i<fragmentCount; i++){
+        const size = 0.2 + Math.random() * 0.3;
+        
+        // 随机颜色变化
+        const randomColor = baseColor.clone();
+        randomColor.offsetHSL(0, 0, (Math.random() - 0.5) * 0.2);
+        
+        const mat = new THREE.MeshBasicMaterial({ 
+          color: randomColor.getHex(), 
+          transparent: true,
+          blending: THREE.AdditiveBlending
+        });
+        
+        // 随机碎片形状
+        let geo;
+        const fragmentType = Math.random();
+        if (fragmentType > 0.6) {
+          geo = dropGeo; // 水滴形
+        } else if (fragmentType > 0.3) {
+          geo = triangleGeo; // 三角形
+        } else {
+          geo = starGeo; // 星形
+        }
+        
+        const mesh = new THREE.Mesh(geo, mat);
+        
+        mesh.position.set(x + (Math.random() - 0.5) * 0.8, y + (Math.random() - 0.5) * 0.8, 0);
+        
+        const angle = Math.random() * Math.PI * 2;
+        const speed = 5 + Math.random() * 8;
+        
+        mesh.userData = {
+          vx: Math.cos(angle) * speed,
+          vy: Math.sin(angle) * speed,
+          life: 1.2,
+          maxLife: 1.2,
+          rotationSpeed: (Math.random() - 0.5) * 15,
+          size: size,
+          baseColor: randomColor.getHex(),
+          isFragment: true
+        };
+        
+        mesh.scale.setScalar(size);
+        mesh.material.opacity = 0.9;
+        
+        // 初始旋转
+        mesh.rotation.set(Math.random() * Math.PI, Math.random() * Math.PI, Math.random() * Math.PI);
+        
+        particleGroup.add(mesh);
+        particles.push(mesh);
+      }
+    }
+    
+    function getFruitColor(fruitType) {
+      const colors = {
+        apple: 0xff4444,
+        orange: 0xffaa00,
+        lemon: 0xffeb3b,
+        banana: 0xffdd00,
+        kiwi: 0x88aa44,
+        pineapple: 0xffcc00,
+        strawberry: 0xff3366,
+        watermelon: 0xff6666,
+        pear: 0xccdd44,
+        peach: 0xff99aa,
+        grapes: 0xaa44aa
+      };
+      return colors[fruitType] || 0xffff00;
+    }
+
+    function checkCollision() {
+      if(!STATE.isBladeOn) return;
+
+      const cutPos = STATE.handPos;
+      
+      for (let i = objects.length - 1; i >= 0; i--) {
+        const obj = objects[i];
+        if (obj.userData.isDebris) continue; 
+
+        const dist = obj.position.distanceTo(cutPos);
+        if (dist < obj.userData.radius) {
+          if (obj.userData.type === 'fruit') {
+            const normal = cutPos.clone().sub(obj.position).normalize();
+            
+            // 处理特殊水果
+            if (obj.userData.special === 'giant') {
+              // 巨型水果：减少生命值
+              obj.userData.health--;
+              
+              // 显示受伤效果
+              spawnParticles(obj.position.x, obj.position.y, 0xffffff, 5);
+              
+              if (obj.userData.health <= 0) {
+                // 生命值为0时分裂
+                splitObject(obj, normal);
+                AudioManager.playSlice();
+                
+                STATE.combo++;
+                triggerCombo(STATE.combo);
+                updateScore(obj.userData.points + STATE.combo * 2);
+                pet.emote('happy');
+                
+                // 练习模式统计
+                if (STATE.gameMode === 'practice') {
+                  updatePracticeStats(true, 'giant');
+                }
+                
+                // Boss模式：减少Boss血量
+                if (STATE.gameMode === 'boss' && STATE.bossMode.active) {
+                  onBossHit();
+                }
+              } else {
+                // 播放受伤音效
+                AudioManager.playTone(400, 0.1);
+                // 更新大小（稍微缩小）
+                const scale = 1.8 * (obj.userData.health / obj.userData.maxHealth);
+                obj.scale.setScalar(scale);
+              }
+            } else if (obj.userData.special === 'explosive') {
+              // 爆炸水果：分裂并炸飞周围物体
+              splitObject(obj, normal);
+              AudioManager.playSlice();
+              
+              // 爆炸效果
+              spawnExplosion(obj.position.x, obj.position.y);
+              
+              // 炸飞周围物体
+              explodeNearbyObjects(obj.position, 3.0);
+              
+              STATE.combo++;
+              triggerCombo(STATE.combo);
+              updateScore(obj.userData.points + STATE.combo * 2);
+              pet.emote('happy');
+              
+              // 练习模式统计
+              if (STATE.gameMode === 'practice') {
+                updatePracticeStats(true, 'explosive');
+              }
+              
+              // Boss模式：减少Boss血量
+              if (STATE.gameMode === 'boss' && STATE.bossMode.active) {
+                onBossHit();
+              }
+            } else if (obj.userData.special === 'rainbow') {
+              // 彩虹水果：正常分裂，高分值
+              splitObject(obj, normal);
+              AudioManager.playSlice();
+              
+              // 彩虹效果
+              spawnRainbowEffect(obj.position.x, obj.position.y);
+              
+              STATE.combo++;
+              triggerCombo(STATE.combo);
+              updateScore(obj.userData.points + STATE.combo * 2);
+              pet.emote('happy');
+              
+              // 练习模式统计
+              if (STATE.gameMode === 'practice') {
+                updatePracticeStats(true, 'rainbow');
+              }
+            } else {
+              // 普通水果
+              splitObject(obj, normal);
+              AudioManager.playSlice();
+              
+              STATE.combo++;
+              triggerCombo(STATE.combo);
+              updateScore(obj.userData.points + STATE.combo * 2);
+              pet.emote('happy');
+              
+              // 练习模式统计
+              if (STATE.gameMode === 'practice') {
+                updatePracticeStats(true, obj.userData.special);
+              }
+              
+              // Boss模式：减少Boss血量
+              if (STATE.gameMode === 'boss' && STATE.bossMode.active) {
+                onBossHit();
+              }
+            }
+
+          } else if (obj.userData.type === 'bomb') {
+            if (obj.userData.bombType === 'death') {
+              STATE.playing = false;
+              const duration = (Date.now() - STATE.gameStartTime) / 1000;
+              const level = STATE.gameMode === 'endless' ? Math.floor(duration / 30) + 1 : STATE.levelIdx + 1;
+              const data = HistoryManager.addRecord(STATE.score, STATE.gameMode, STATE.difficulty, level, duration);
+              const highScore = HistoryManager.getHighScore(STATE.gameMode, STATE.difficulty);
+              AudioManager.playBombExplosion(true);
+              setTimeout(() => AudioManager.playGameOver(), 300);
+              ui.gameOver.style.display = 'flex';
+              ui.deathReason.textContent = "切到了蘑菇云炸弹！游戏结束！";
+              ui.deathReason.style.color = "#ff66cc";
+              ui.finalScore.textContent = STATE.score;
+              document.getElementById('highScoreDisplay').textContent = highScore;
+              if (STATE.score >= highScore && STATE.score > 0) {
+                document.getElementById('highScoreDisplay').style.color = '#ffcc00';
+                document.getElementById('highScoreDisplay').textContent += ' 🎉';
+              }
+              pet.emote('scared');
+            } else {
+              objectGroup.remove(obj);
+              objects.splice(i, 1);
+              spawnParticles(obj.position.x, obj.position.y, 0xaa00ff, 20);
+              AudioManager.playBombExplosion(false);
+              
+              STATE.score -= 50;
+              STATE.combo = 0;
+              updateScore(0); 
+              
+              document.body.classList.add('shaking-medium');
+              setTimeout(()=>document.body.classList.remove('shaking-medium'), 500);
+              
+              showPetMessage("切到了火箭炸弹！扣分！");
+              pet.emote('scared');
+            }
+          } else if (obj.userData.type === 'prop') {
+             const normal = new THREE.Vector3(0,1,0);
+             splitObject(obj, normal);
+          }
+        }
+      }
+    }
+    
+    // 练习模式统计更新
+    function updatePracticeStats(hit, specialType) {
+      const stats = STATE.practiceMode.stats;
+      stats.cuts++;
+      
+      if (hit) {
+        stats.hits++;
+        if (specialType) {
+          stats.specialFruits++;
+        }
+      } else {
+        stats.misses++;
+      }
+      
+      if (STATE.combo > stats.maxCombo) {
+        stats.maxCombo = STATE.combo;
+      }
+      
+      // 更新UI
+      document.getElementById('practiceCuts').textContent = stats.cuts;
+      document.getElementById('practiceMaxCombo').textContent = stats.maxCombo;
+      
+      const accuracy = stats.hits > 0 ? Math.floor((stats.hits / stats.cuts) * 100) : 0;
+      document.getElementById('practiceAccuracy').textContent = accuracy + '%';
+      
+      const elapsed = (Date.now() - stats.startTime) / 1000;
+      const speed = elapsed > 0 ? Math.floor(stats.hits / (elapsed / 60)) : 0;
+      document.getElementById('practiceSpeed').textContent = speed + '/分钟';
+      
+      document.getElementById('practiceSpecialFruits').textContent = stats.specialFruits;
+      
+      const minutes = Math.floor(elapsed / 60);
+      const seconds = Math.floor(elapsed % 60);
+      document.getElementById('practiceTime').textContent = 
+        (minutes < 10 ? '0' : '') + minutes + ':' + (seconds < 10 ? '0' : '') + seconds;
+    }
+    
+    // Boss模式逻辑更新
+    function updateBossLogic(dt) {
+      const bossMode = STATE.bossMode;
+      const bossConfig = CFG.BOSS[bossMode.currentBoss];
+      const difficultyConfig = CFG.BOSS_DIFFICULTY[bossMode.difficulty];
+      
+      // Boss技能计时器
+      bossMode.bossSkillTimer += dt * difficultyConfig.skillFrequency;
+      
+      // 检查是否需要使用技能
+      if (bossMode.bossSkillTimer > 5 && !bossMode.bossSkillActive) {
+        bossMode.bossSkillActive = true;
+        bossMode.bossWarningTimer = 2;
+        
+        // 显示技能警告
+        document.getElementById('bossSkillWarning').style.opacity = '1';
+        
+        // 选择随机技能
+        const skills = bossConfig.skills;
+        const skill = skills[Math.floor(Math.random() * skills.length)];
+        
+        // 延迟执行技能
+        setTimeout(() => {
+          if (STATE.playing && STATE.gameMode === 'boss') {
+            executeBossSkill(skill);
+            bossMode.bossSkillActive = false;
+            bossMode.bossSkillTimer = 0;
+            document.getElementById('bossSkillWarning').style.opacity = '0';
+          }
+        }, 2000);
+      }
+      
+      // 更新警告显示
+      if (bossMode.bossWarningTimer > 0) {
+        bossMode.bossWarningTimer -= dt;
+        if (bossMode.bossWarningTimer <= 0) {
+          document.getElementById('bossSkillWarning').style.opacity = '0';
+        }
+      }
+    }
+    
+    // 执行Boss技能
+    function executeBossSkill(skill) {
+      const bossConfig = CFG.BOSS[STATE.bossMode.currentBoss];
+      
+      switch (skill) {
+        case 'spawn_seeds':
+          spawnBossSeeds();
+          break;
+        case 'rotate_attack':
+          spawnBossRotateAttack();
+          break;
+        case 'spawn_mini':
+          spawnBossMini();
+          break;
+        case 'fire_shield':
+          spawnBossFireShield();
+          break;
+        case 'fire_rain':
+          spawnBossFireRain();
+          break;
+        case 'explosion':
+          spawnBossExplosion();
+          break;
+        case 'color_change':
+          spawnBossColorChange();
+          break;
+        case 'teleport':
+          spawnBossTeleport();
+          break;
+        case 'split':
+          spawnBossSplit();
+          break;
+        case 'ice_ray':
+          spawnBossIceRay();
+          break;
+        case 'ice_wave':
+          spawnBossIceWave();
+          break;
+        case 'spawn_ice':
+          spawnBossIce();
+          break;
+        case 'all_skills':
+          const allSkills = ['spawn_seeds', 'fire_rain', 'ice_ray', 'color_change'];
+          executeBossSkill(allSkills[Math.floor(Math.random() * allSkills.length)]);
+          break;
+        case 'summon_miniboss':
+          spawnBossMiniboss();
+          break;
+        case 'ultimate_attack':
+          spawnBossUltimate();
+          break;
+        case 'heal':
+          spawnBossHeal();
+          break;
+      }
+      
+      // 播放技能音效
+      AudioManager.playTone(200, 0.3);
+    }
+    
+    // Boss技能实现
+    function spawnBossSeeds() {
+      for (let i = 0; i < 5; i++) {
+        setTimeout(() => {
+          if (!STATE.playing) return;
+          
+          const x = (Math.random() - 0.5) * 10;
+          const y = 8;
+          
+          const mesh = createBombMesh('penalty');
+          mesh.position.set(x, y, 0);
+          mesh.userData = {
+            type: 'bomb',
+            bombType: 'penalty',
+            vx: (Math.random() - 0.5) * 2,
+            vy: 3 + Math.random() * 2,
+            radius: 0.5
+          };
+          
+          objectGroup.add(mesh);
+          objects.push(mesh);
+        }, i * 200);
+      }
+    }
+    
+    function spawnBossRotateAttack() {
+      for (let i = 0; i < 8; i++) {
+        const angle = (i / 8) * Math.PI * 2;
+        const x = Math.cos(angle) * 3;
+        const y = 4;
+        
+        const mesh = createFruitMesh('apple');
+        mesh.position.set(x, y, 0);
+        mesh.userData = {
+          type: 'fruit',
+          fruitType: 'apple',
+          points: 5,
+          radius: 0.8,
+          vx: Math.cos(angle) * 5,
+          vy: Math.sin(angle) * 5 + 3,
+          isBossAttack: true
+        };
+        
+        objectGroup.add(mesh);
+        objects.push(mesh);
+      }
+    }
+    
+    function spawnBossMini() {
+      const fTypes = ['apple', 'orange', 'banana'];
+      for (let i = 0; i < 3; i++) {
+        const fruitType = fTypes[Math.floor(Math.random() * fTypes.length)];
+        const mesh = createFruitMesh(fruitType);
+        mesh.position.set((Math.random() - 0.5) * 6, 8, 0);
+        mesh.scale.setScalar(0.6);
+        mesh.userData = {
+          type: 'fruit',
+          fruitType: fruitType,
+          points: 15,
+          radius: 0.6,
+          vx: (Math.random() - 0.5) * 8,
+          vy: 6 + Math.random() * 3,
+          isBossAttack: true
+        };
+        
+        objectGroup.add(mesh);
+        objects.push(mesh);
+      }
+    }
+    
+    function spawnBossFireShield() {
+      spawnParticles(0, 4, 0xff6600, 30);
+      document.body.classList.add('shaking-medium');
+      setTimeout(() => document.body.classList.remove('shaking-medium'), 500);
+    }
+    
+    function spawnBossFireRain() {
+      for (let i = 0; i < 10; i++) {
+        setTimeout(() => {
+          if (!STATE.playing) return;
+          
+          const x = (Math.random() - 0.5) * 12;
+          const y = 10;
+          
+          const mesh = createBombMesh('penalty');
+          mesh.position.set(x, y, 0);
+          mesh.userData = {
+            type: 'bomb',
+            bombType: 'penalty',
+            vx: 0,
+            vy: 8 + Math.random() * 4,
+            radius: 0.4
+          };
+          
+          objectGroup.add(mesh);
+          objects.push(mesh);
+        }, i * 100);
+      }
+    }
+    
+    function spawnBossExplosion() {
+      spawnExplosion(0, 4);
+      explodeNearbyObjects(new THREE.Vector3(0, 4, 0), 5.0);
+      document.body.classList.add('shaking-heavy');
+      setTimeout(() => document.body.classList.remove('shaking-heavy'), 800);
+    }
+    
+    function spawnBossColorChange() {
+      for (let obj of objects) {
+        if (obj.userData.type === 'fruit') {
+          const randomColor = Math.random() * 0xffffff;
+          if (obj.material) {
+            obj.material.color.setHex(randomColor);
+          }
+        }
+      }
+      spawnParticles(0, 4, 0xffffff, 20);
+    }
+    
+    function spawnBossTeleport() {
+      for (let obj of objects) {
+        if (obj.userData.type === 'fruit' && !obj.userData.isBossAttack) {
+          obj.position.x = (Math.random() - 0.5) * 10;
+          obj.position.y = 3 + Math.random() * 3;
+        }
+      }
+      spawnParticles(0, 4, 0x9C27B0, 25);
+    }
+    
+    function spawnBossSplit() {
+      const newObjects = [];
+      for (let obj of objects) {
+        if (obj.userData.type === 'fruit' && !obj.userData.isBossAttack) {
+          const clone = obj.clone();
+          clone.userData = { ...obj.userData };
+          clone.position.x = obj.position.x + 1;
+          clone.userData.vx = obj.userData.vx + 2;
+          newObjects.push(clone);
+        }
+      }
+      newObjects.forEach(obj => {
+        objectGroup.add(obj);
+        objects.push(obj);
+      });
+      spawnParticles(0, 4, 0x9C27B0, 15);
+    }
+    
+    function spawnBossIceRay() {
+      spawnParticles(0, 4, 0x2196F3, 20);
+      STATE.spawnTimer = 2;
+    }
+    
+    function spawnBossIceWave() {
+      for (let i = 0; i < 6; i++) {
+        setTimeout(() => {
+          if (!STATE.playing) return;
+          
+          const mesh = createBombMesh('penalty');
+          mesh.position.set((Math.random() - 0.5) * 10, 8, 0);
+          mesh.userData = {
+            type: 'bomb',
+            bombType: 'penalty',
+            vx: 0,
+            vy: 5 + Math.random() * 3,
+            radius: 0.5
+          };
+          
+          objectGroup.add(mesh);
+          objects.push(mesh);
+        }, i * 150);
+      }
+    }
+    
+    function spawnBossIce() {
+      for (let i = 0; i < 4; i++) {
+        const mesh = createBombMesh('penalty');
+        mesh.position.set((Math.random() - 0.5) * 8, 8, 0);
+        mesh.userData = {
+          type: 'bomb',
+          bombType: 'penalty',
+          vx: (Math.random() - 0.5) * 3,
+          vy: 4 + Math.random() * 2,
+          radius: 0.6
+        };
+        
+        objectGroup.add(mesh);
+        objects.push(mesh);
+      }
+    }
+    
+    function spawnBossMiniboss() {
+      const fTypes = ['apple', 'orange', 'banana', 'strawberry'];
+      for (let i = 0; i < 5; i++) {
+        const fruitType = fTypes[Math.floor(Math.random() * fTypes.length)];
+        const mesh = createFruitMesh(fruitType);
+        mesh.position.set((Math.random() - 0.5) * 8, 8, 0);
+        mesh.scale.setScalar(1.5);
+        mesh.userData = {
+          type: 'fruit',
+          fruitType: fruitType,
+          special: 'giant',
+          health: 2,
+          maxHealth: 2,
+          points: 25,
+          radius: 1.5,
+          vx: (Math.random() - 0.5) * 6,
+          vy: 5 + Math.random() * 2,
+          isBossAttack: true
+        };
+        
+        objectGroup.add(mesh);
+        objects.push(mesh);
+      }
+    }
+    
+    function spawnBossUltimate() {
+      spawnExplosion(0, 4);
+      explodeNearbyObjects(new THREE.Vector3(0, 4, 0), 8.0);
+      spawnBossFireRain();
+      spawnBossIce();
+      document.body.classList.add('shaking-heavy');
+      setTimeout(() => document.body.classList.remove('shaking-heavy'), 1000);
+    }
+    
+    function spawnBossHeal() {
+      STATE.bossMode.bossHealth = Math.min(STATE.bossMode.maxBossHealth, STATE.bossMode.bossHealth + 2);
+      updateBossHealthUI();
+      spawnParticles(0, 4, 0x4CAF50, 20);
+    }
+    
+    // 更新Boss血条UI
+    function updateBossHealthUI() {
+      const healthPercent = (STATE.bossMode.bossHealth / STATE.bossMode.maxBossHealth) * 100;
+      document.getElementById('bossHealthFill').style.width = healthPercent + '%';
+      document.getElementById('bossHealthText').textContent = Math.floor(healthPercent) + '%';
+      
+      // 根据血量改变颜色
+      const bossConfig = CFG.BOSS[STATE.bossMode.currentBoss];
+      let color = bossConfig.color;
+      if (healthPercent < 30) {
+        color = '#ff0000';
+      } else if (healthPercent < 60) {
+        color = '#ff9800';
+      }
+      document.getElementById('bossHealthFill').style.background = `linear-gradient(90deg, ${color}, ${color}88)`;
+    }
+    
+    // Boss被击中
+    function onBossHit() {
+      STATE.bossMode.bossHealth--;
+      updateBossHealthUI();
+      
+      if (STATE.bossMode.bossHealth <= 0) {
+        onBossDefeated();
+      }
+    }
+    
+    // Boss被击败
+    function onBossDefeated() {
+      STATE.bossMode.active = false;
+      document.getElementById('bossHealthBar').classList.add('hidden');
+      
+      const bossConfig = CFG.BOSS[STATE.bossMode.currentBoss];
+      const rewardScore = bossConfig.health * 20;
+      
+      updateScore(rewardScore);
+      spawnParticles(0, 4, 0xFFD700, 50);
+      spawnFlash(0, 4, 0xFFD700);
+      
+      showPetMessage(`击败了${bossConfig.name}！+${rewardScore}分`);
+      pet.emote('happy');
+      
+      AudioManager.playBonus();
+      
+      // 游戏结束，显示胜利
+      setTimeout(() => {
+        STATE.playing = false;
+        ui.gameOver.style.display = 'flex';
+        ui.deathReason.textContent = `恭喜！你击败了${bossConfig.name}！`;
+        ui.deathReason.style.color = "#FFD700";
+        ui.finalScore.textContent = STATE.score;
+        document.getElementById('highScoreDisplay').textContent = STATE.score;
+      }, 2000);
+    }
+
+    // ==========================================
+    // 5. 小马宠物 (Pony Companion)
+    // ==========================================
+    const petCanvas = document.getElementById('petCanvas');
+    const petCtx = petCanvas.getContext('2d');
+    
+    const ponyImg = new Image();
+    ponyImg.src = 'cute-kawaii-cartoon-pony-chibi.png';
+    
+    const pet = {
+      state: 'idle',
+      timer: 0,
+      scale: 1,
+      
+      draw() {
+        petCtx.clearRect(0, 0, 32, 32);
+        
+        if (ponyImg.complete) {
+          const size = 28 * this.scale;
+          const x = (32 - size) / 2;
+          const y = (32 - size) / 2;
+          petCtx.drawImage(ponyImg, x, y, size, size);
+        }
+      },
+      
+      emote(key) {
+        this.state = key;
+        if (key === 'happy') {
+          this.scale = 1.2;
+        } else if (key === 'scared') {
+          this.scale = 0.8;
+        } else {
+          this.scale = 1;
+        }
+        this.draw();
+        clearTimeout(this.timer);
+        this.timer = setTimeout(() => {
+          this.state = 'idle';
+          this.scale = 1;
+          this.draw();
+        }, 1000);
+      }
+    };
+    
+    ponyImg.onload = () => pet.draw('idle');
+
+    // ==========================================
+    // 6. 系统集成 (Main)
+    // ==========================================
+    
+    // 鼠标/触控输入处理
+    function setupMouseInput() {
+      const handleMove = (x, y) => {
+        const controlScheme = SettingsManager.get('controlScheme');
+        
+        // 检查是否允许使用鼠标
+        if (controlScheme === 'both' || controlScheme === 'mouse') {
+          STATE.usingMouse = true;
+          STATE.inputType = 'mouse';
+          ui.inputSource.textContent = "鼠标/触控";
+          
+          // 转换屏幕坐标 -> 3D 世界坐标
+          const wx = (x / window.innerWidth - 0.5) * 2 * (CFG.WORLD_Y * CFG.ASPECT);
+          const wy = -(y / window.innerHeight - 0.5) * 2 * CFG.WORLD_Y;
+          
+          // 简单平滑移动
+          STATE.handPos.lerp(new THREE.Vector3(wx, wy, 0), 0.5);
+        }
+      };
+
+      document.addEventListener('mousemove', e => handleMove(e.clientX, e.clientY));
+      document.addEventListener('touchmove', e => {
+        e.preventDefault(); // 防止滚动
+        handleMove(e.touches[0].clientX, e.touches[0].clientY);
+      }, {passive: false});
+
+      // 开关刀
+      const setBlade = (on) => {
+        const controlScheme = SettingsManager.get('controlScheme');
+        
+        // 检查是否允许使用鼠标
+        if ((controlScheme === 'both' || controlScheme === 'mouse') && STATE.usingMouse) {
+          STATE.isBladeOn = on;
+          ui.bladeStatus.textContent = on ? "开启" : "关闭";
+          ui.bladeStatus.style.color = on ? "#66ffcc" : "#666";
+        }
+      };
+      
+      document.addEventListener('mousedown', () => setBlade(true));
+      document.addEventListener('mouseup', () => setBlade(false));
+      document.addEventListener('touchstart', (e) => { e.preventDefault(); setBlade(true); }, {passive:false});
+      document.addEventListener('touchend', (e) => { e.preventDefault(); setBlade(false); });
+    }
+    setupMouseInput();
+
+
+    let lastTime = 0;
+    function loop(time) {
+      requestAnimationFrame(loop);
+      const dt = (time - lastTime) / 1000;
+      lastTime = time;
+      
+      if(!STATE.playing && ui.overlay.style.display === 'none' && ui.gameOver.style.display === 'none') {
+        // Paused state
+      }
+
+      let lvl;
+      if (STATE.gameMode === 'endless') {
+        const gameTime = (Date.now() - STATE.gameStartTime) / 1000;
+        const stages = CFG.ENDLESS[STATE.difficulty].stages;
+        let currentStage = stages[0];
+        for (let i = stages.length - 1; i >= 0; i--) {
+          if (gameTime >= stages[i].time) {
+            currentStage = stages[i];
+            break;
+          }
+        }
+        lvl = currentStage;
+      } else {
+        lvl = CFG.LEVELS[STATE.levelIdx];
+      }
+
+      // 更新星空 (Warp Effect)
+      if(stars && stars.warpField) {
+        const positions = stars.warpField.geometry.attributes.position.array;
+        const speeds = stars.warpField.userData.speeds;
+        
+        // 计算游戏进度因子
+        let progressFactor = 1.0;
+        if (STATE.playing) {
+          const gameTime = (Date.now() - STATE.gameStartTime) / 1000;
+          progressFactor = 1.0 + (gameTime / 60) * 0.5; // 每60秒增加50%速度
+        }
+        
+        for(let i=0; i<200; i++) {
+          positions[i*3+2] += speeds[i] * dt * progressFactor; // 向镜头移动
+          if(positions[i*3+2] > 20) { // 飞过镜头重置
+             // Reset
+             let safeAspect = CFG.ASPECT || 1.0;
+             if(!Number.isFinite(safeAspect)) safeAspect = 1.0;
+             positions[i*3] = (Math.random()-0.5) * 50 * safeAspect;
+             positions[i*3+1] = (Math.random()-0.5) * 50;
+             positions[i*3+2] = -50;
+             // 随机更新速度，增加变化
+             speeds[i] = 10 + Math.random() * 20;
+          }
+        }
+        stars.warpField.geometry.attributes.position.needsUpdate = true;
+        
+        // 为近景粒子添加颜色变化效果
+        if (stars.warpField.material) {
+          const time = Date.now() * 0.0005;
+          const hue = 0.6 + Math.sin(time) * 0.1;
+          const color = new THREE.Color().setHSL(hue, 0.8, 0.7);
+          stars.warpField.material.color.lerp(color, 0.05);
+        }
+      }
+      
+      // 旋转星空背景
+      if(stars && stars.starField) {
+        // 缓慢旋转
+        stars.starField.rotation.y += 0.0005 * dt * 60; // 缓慢旋转
+        stars.starField.rotation.x += 0.0002 * dt * 60; // 轻微上下旋转
+        
+        // 根据游戏进度调整星星亮度
+        if (STATE.playing) {
+          const gameTime = (Date.now() - STATE.gameStartTime) / 1000;
+          const brightness = Math.min(1.0, 0.8 + (gameTime / 120) * 0.4); // 每120秒增加亮度
+          stars.starField.material.opacity = brightness;
+        }
+        
+        // 为远景星星添加微小的位置变化，模拟深度感
+        const starPositions = stars.starField.geometry.attributes.position.array;
+        const time = Date.now() * 0.0001;
+        for (let i = 0; i < starPositions.length; i += 3) {
+          // 微小的位置偏移，模拟大气扰动
+          const offsetX = Math.sin(time + i * 0.01) * 0.005;
+          const offsetY = Math.cos(time + i * 0.01) * 0.005;
+          starPositions[i] += offsetX;
+          starPositions[i + 1] += offsetY;
+        }
+        stars.starField.geometry.attributes.position.needsUpdate = true;
+      }
+
+      // 1. Spawning
+      if(STATE.playing) {
+        if(!STATE.spawnTimer) STATE.spawnTimer = 0;
+        STATE.spawnTimer += dt;
+        if(STATE.spawnTimer > lvl.spawnRate) {
+          spawnObject();
+          if ((STATE.gameMode === 'endless' && Math.random() > 0.3) || 
+              (STATE.gameMode === 'level' && STATE.levelIdx >= 1 && Math.random() > 0.5) ||
+              (STATE.gameMode === 'boss' && Math.random() > 0.4)) {
+            spawnObject();
+          }
+          STATE.spawnTimer = 0;
+        }
+        
+        // 练习模式：更新时间显示
+        if (STATE.gameMode === 'practice') {
+          const elapsed = (Date.now() - STATE.practiceMode.stats.startTime) / 1000;
+          const minutes = Math.floor(elapsed / 60);
+          const seconds = Math.floor(elapsed % 60);
+          document.getElementById('practiceTime').textContent = 
+            (minutes < 10 ? '0' : '') + minutes + ':' + (seconds < 10 ? '0' : '') + seconds;
+        }
+        
+        // Boss模式：Boss出现和技能逻辑
+        if (STATE.gameMode === 'boss' && STATE.bossMode.active) {
+          updateBossLogic(dt);
+        }
+      }
+
+      // 2. Physics & Logic
+      for (let i = objects.length - 1; i >= 0; i--) {
+        const obj = objects[i];
+        
+        obj.position.x += obj.userData.vx * dt;
+        obj.position.y += obj.userData.vy * dt;
+        
+        obj.userData.vy += CFG.GRAVITY * (lvl.gravityScale || 0.6) * dt;
+
+        // 彩虹水果颜色变化
+        if (obj.userData.special === 'rainbow') {
+          obj.userData.colorIndex += dt * 2;
+          if (obj.userData.colorIndex >= obj.userData.colors.length) {
+            obj.userData.colorIndex = 0;
+          }
+          
+          const currentColor = obj.userData.colors[Math.floor(obj.userData.colorIndex)];
+          if (obj.material) {
+            obj.material.color.setHex(currentColor);
+          }
+        }
+
+        if(obj.userData.isDebris) {
+          obj.userData.life -= dt * 2;
+          
+          // 碎片旋转效果
+          if (obj.userData.rotationSpeed) {
+            obj.rotation.z += obj.userData.rotationSpeed * dt;
+          }
+          
+          if(obj.material) {
+            obj.material.opacity = Math.max(0, obj.userData.life * 0.9);
+          }
+          
+          // 碎片大小变化
+          obj.scale.setScalar(1.5 * Math.max(0, obj.userData.life));
+          
+          if(obj.userData.life <= 0) {
+            objectGroup.remove(obj);
+            objects.splice(i, 1);
+            continue;
+          }
+        }
+
+        if(obj.position.y < -CFG.WORLD_Y - 5) {
+          objectGroup.remove(obj);
+          objects.splice(i, 1);
+
+          if(STATE.playing && obj.userData.type === 'fruit' && !obj.userData.isDebris) {
+            STATE.combo = 0; 
+            pet.emote('scared');
+          }
+        }
+      }
+
+      // 3. Particles
+      for (let i = particles.length - 1; i >= 0; i--) {
+        const p = particles[i];
+        p.position.x += p.userData.vx * dt;
+        p.position.y += p.userData.vy * dt;
+        p.userData.vy += CFG.GRAVITY * 0.5 * dt;
+        p.userData.life -= dt * 1.5;
+        
+        const lifeRatio = p.userData.life / p.userData.maxLife;
+        
+        // 更复杂的大小变化：先变大后变小
+        const sizeFactor = lifeRatio > 0.7 ? 1.2 * (1 - lifeRatio) / 0.3 : lifeRatio / 0.7;
+        p.scale.setScalar(p.userData.size * sizeFactor);
+        
+        // 颜色变化：随生命周期变化
+        if (p.userData.baseColor) {
+          const baseColor = new THREE.Color(p.userData.baseColor);
+          const endColor = new THREE.Color(0xffffff); // 最终变为白色
+          const currentColor = baseColor.clone().lerp(endColor, 1 - lifeRatio);
+          p.material.color.set(currentColor);
+        }
+        
+        // 透明度变化
+        p.material.opacity = lifeRatio * (0.8 + p.userData.glow * 0.2);
+        
+        // 更复杂的旋转效果
+        if (p.userData.rotationSpeed) {
+          p.rotation.x += p.userData.rotationSpeed * 0.5 * dt;
+          p.rotation.y += p.userData.rotationSpeed * 0.8 * dt;
+          p.rotation.z += p.userData.rotationSpeed * dt;
+        }
+        
+        if(p.userData.life <= 0) {
+          particleGroup.remove(p);
+          particles.splice(i, 1);
+        }
+      }
+      
+      // 4. Juice Drops
+      for (let i = juiceDrops.length - 1; i >= 0; i--) {
+        const drop = juiceDrops[i];
+        drop.position.x += drop.userData.vx * dt;
+        drop.position.y += drop.userData.vy * dt;
+        
+        // 应用重力效果
+        if (drop.userData.gravity) {
+          drop.userData.vy += drop.userData.gravity * dt;
+        } else {
+          drop.userData.vy += CFG.GRAVITY * 0.3 * dt;
+        }
+        
+        // 空气阻力
+        drop.userData.vx *= 0.98;
+        drop.userData.vy *= 0.99;
+        
+        drop.userData.life -= dt * 0.8;
+        
+        const lifeRatio = drop.userData.life / drop.userData.maxLife;
+        
+        // 颜色变化
+        if (drop.userData.baseColor) {
+          const baseColor = new THREE.Color(drop.userData.baseColor);
+          const endColor = new THREE.Color(0xffffff); // 最终变为白色
+          const currentColor = baseColor.clone().lerp(endColor, 1 - lifeRatio);
+          drop.material.color.set(currentColor);
+        }
+        
+        // 透明度变化
+        drop.material.opacity = lifeRatio * 0.9;
+        
+        // 大小变化：逐渐变小
+        drop.scale.setScalar(drop.userData.size * lifeRatio);
+        
+        if(drop.userData.life <= 0) {
+          particleGroup.remove(drop);
+          juiceDrops.splice(i, 1);
+        }
+      }
+      
+      // 5. Flash Effects
+      for (let i = flashEffects.length - 1; i >= 0; i--) {
+        const flash = flashEffects[i];
+        flash.userData.life -= dt * 3;
+        
+        const lifeRatio = flash.userData.life / flash.userData.maxLife;
+        
+        // 颜色变化：从亮变暗
+        const baseColor = new THREE.Color(flash.material.color.getHex());
+        const endColor = new THREE.Color(0xffffff); // 最终变为白色
+        const currentColor = baseColor.clone().lerp(endColor, 1 - lifeRatio);
+        flash.material.color.set(currentColor);
+        
+        // 透明度变化
+        flash.material.opacity = lifeRatio * 0.8;
+        
+        // 大小变化：快速扩大
+        flash.scale.setScalar(1.0 + (1.0 - lifeRatio) * 3.0);
+        
+        // 旋转效果
+        flash.rotation.z += dt * 8;
+        
+        if(flash.userData.life <= 0) {
+          particleGroup.remove(flash);
+          flashEffects.splice(i, 1);
+        }
+      }
+
+      // 6. Blade
+      // 增加保护，防止 NaN 坐标
+      let hx = STATE.handPos.x;
+      let hy = STATE.handPos.y;
+      if(!Number.isFinite(hx)) hx = 0;
+      if(!Number.isFinite(hy)) hy = -100;
+      updateBlade(hx, hy, dt);
+      
+      // Update Cursor
+      cursorMesh.position.copy(STATE.handPos);
+      cursorMesh.visible = STATE.isBladeOn || STATE.usingMouse;
+      
+      // 7. Collision
+      checkCollision();
+
+      // 8. Update Endless Mode UI
+      if (STATE.gameMode === 'endless' && STATE.playing) {
+        const gameTime = Math.floor((Date.now() - STATE.gameStartTime) / 1000);
+        const minutes = Math.floor(gameTime / 60);
+        const seconds = gameTime % 60;
+        const timeStr = `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
+        document.getElementById('timeDisplay').textContent = timeStr;
+      }
+
+      renderer.render(scene, camera);
+    }
+    
+    // --- 视觉识别模块 (MediaPipe) ---
+    const video = document.getElementById('webcam');
+    let handLandmarker;
+
+    async function initVision() {
+      const vision = await FilesetResolver.forVisionTasks(
+        "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@latest/wasm"
+      );
+      handLandmarker = await HandLandmarker.createFromOptions(vision, {
+        baseOptions: {
+          modelAssetPath: `https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task`,
+          delegate: "GPU"
+        },
+        runningMode: "VIDEO",
+        numHands: 1
+      });
+      
+      const stream = await navigator.mediaDevices.getUserMedia({ video: true });
+      video.srcObject = stream;
+      video.addEventListener("loadeddata", predictWebcam);
+      
+      ui.camStatus.textContent = "运行中";
+      ui.camDot.className = "dot ok";
+      ui.camPreview.classList.remove('hidden');
+    }
+
+    let lastVideoTime = -1;
+    function predictWebcam() {
+      if (video.currentTime !== lastVideoTime) {
+        lastVideoTime = video.currentTime;
+        const results = handLandmarker.detectForVideo(video, performance.now());
+        
+        if (results.landmarks && results.landmarks.length > 0) {
+          // 检测到手势，标记为正在使用摄像头
+          STATE.usingMouse = false;
+          STATE.inputType = 'cam';
+          ui.inputSource.textContent = "摄像头";
+
+          const lm = results.landmarks[0];
+          
+          const x = (0.5 - lm[8].x) * (CFG.WORLD_Y * CFG.ASPECT * 2); 
+          const y = (0.5 - lm[8].y) * (CFG.WORLD_Y * 2); 
+          
+          STATE.handPos.lerp(new THREE.Vector3(x, y + 5, 0), 0.5); 
+
+          const wrist = lm[0];
+          const tip = lm[8];
+          const dist = Math.hypot(wrist.x - tip.x, wrist.y - tip.y);
+          
+          const isFist = dist < 0.2; 
+          STATE.isBladeOn = !isFist;
+          
+          ui.bladeStatus.textContent = STATE.isBladeOn ? "开启" : "关闭";
+          ui.bladeStatus.style.color = STATE.isBladeOn ? "#66ffcc" : "#666";
+          
+        } else {
+          // 如果是摄像头模式但丢失跟踪，关闭刀
+          if(STATE.inputType === 'cam') {
+             STATE.isBladeOn = false;
+          }
+        }
+      }
+      if(STATE.playing || ui.overlay.style.display !== 'none') {
+        requestAnimationFrame(predictWebcam);
+      }
+    }
+
+    // Controls
+    function startGameCommon() {
+      ui.overlay.style.display = 'none';
+      STATE.score = 0;
+      STATE.levelIdx = 0;
+      STATE.playing = true;
+      STATE.gameStartTime = Date.now();
+      STATE.spawnTimer = 0;
+      
+      // 清除现有物体
+      for(let o of [...objects]) objectGroup.remove(o);
+      objects.length = 0;
+      
+      updateScore(0);
+      updateLevelUI();
+      
+      // 练习模式初始化
+      if (STATE.gameMode === 'practice') {
+        STATE.practiceMode.stats = {
+          cuts: 0,
+          maxCombo: 0,
+          hits: 0,
+          misses: 0,
+          specialFruits: 0,
+          startTime: Date.now()
+        };
+        document.getElementById('practiceStats').classList.remove('hidden');
+        ui.level.style.display = 'none';
+        document.getElementById('endlessDisplay').style.display = 'none';
+        document.getElementById('timeDisplay').style.display = 'none';
+        document.getElementById('bossHealthBar').classList.add('hidden');
+      }
+      // Boss模式初始化
+      else if (STATE.gameMode === 'boss') {
+        const bossConfig = CFG.BOSS[STATE.bossMode.currentBoss];
+        const difficultyConfig = CFG.BOSS_DIFFICULTY[STATE.bossMode.difficulty];
+        
+        console.log('Boss mode starting:', bossConfig.name, 'difficulty:', STATE.bossMode.difficulty);
+        
+        STATE.bossMode.active = true;
+        STATE.bossMode.bossHealth = Math.floor(bossConfig.health * difficultyConfig.healthMultiplier);
+        STATE.bossMode.maxBossHealth = STATE.bossMode.bossHealth;
+        STATE.bossMode.bossPhase = 0;
+        STATE.bossMode.bossSkillActive = false;
+        STATE.bossMode.bossSkillTimer = 0;
+        STATE.bossMode.bossWarningTimer = 0;
+        
+        document.getElementById('bossHealthBar').classList.remove('hidden');
+        document.getElementById('bossIcon').textContent = bossConfig.icon;
+        document.getElementById('bossName').textContent = bossConfig.name;
+        document.getElementById('bossHealthFill').style.width = '100%';
+        document.getElementById('bossHealthFill').style.background = `linear-gradient(90deg, ${bossConfig.color}, ${bossConfig.color}88)`;
+        document.getElementById('bossHealthText').textContent = '100%';
+        
+        ui.level.style.display = 'none';
+        document.getElementById('endlessDisplay').style.display = 'none';
+        document.getElementById('timeDisplay').style.display = 'none';
+        document.getElementById('practiceStats').classList.add('hidden');
+      }
+      // 无尽模式
+      else if (STATE.gameMode === 'endless') {
+        ui.level.style.display = 'none';
+        document.getElementById('endlessDisplay').style.display = 'block';
+        document.getElementById('timeDisplay').style.display = 'block';
+        document.getElementById('practiceStats').classList.add('hidden');
+        document.getElementById('bossHealthBar').classList.add('hidden');
+      }
+      // 关卡模式
+      else {
+        ui.level.style.display = 'block';
+        document.getElementById('endlessDisplay').style.display = 'none';
+        document.getElementById('timeDisplay').style.display = 'none';
+        document.getElementById('practiceStats').classList.add('hidden');
+        document.getElementById('bossHealthBar').classList.add('hidden');
+      }
+      
+      loop(0);
+    }
+
+    function updateHistoryDisplay() {
+      const historyContent = document.getElementById('historyContent');
+      const recentRecords = HistoryManager.getRecentRecords(5);
+      const highScore = HistoryManager.getHighScore(STATE.gameMode, STATE.difficulty);
+
+      let html = '';
+
+      if (highScore > 0) {
+        html += `<div style="text-align:center; margin-bottom:10px; padding:8px; background:rgba(110,255,220,0.1); border-radius:8px;">
+          <div style="font-size:12px; color:#aaa">最高分</div>
+          <div style="font-size:24px; font-weight:bold; color:var(--ok)">${highScore}</div>
+        </div>`;
+      }
+
+      if (recentRecords.length > 0) {
+        html += '<div style="max-height:150px; overflow-y:auto;">';
+        recentRecords.forEach((record, index) => {
+          const date = new Date(record.date);
+          const timeStr = `${date.getMonth()+1}/${date.getDate()} ${date.getHours()}:${String(date.getMinutes()).padStart(2,'0')}`;
+          const modeText = record.mode === 'level' ? '关卡' : '无尽';
+          html += `<div style="display:flex; justify-content:space-between; align-items:center; padding:6px 8px; margin:4px 0; background:rgba(255,255,255,0.05); border-radius:6px; font-size:12px;">
+            <div>
+              <div style="font-weight:bold; color:var(--ok)">${record.score}分</div>
+              <div style="color:#888; font-size:10px;">${timeStr} · ${modeText} · Lv.${record.level}</div>
+            </div>
+            <div style="color:#aaa; font-size:10px;">${Math.floor(record.duration)}s</div>
+          </div>`;
+        });
+        html += '</div>';
+      } else {
+        html = '<div style="text-align:center; color:#888; padding:10px;">暂无记录</div>';
+      }
+
+      historyContent.innerHTML = html;
+    }
+
+    document.getElementById('soundToggleBtn').onclick = () => {
+      const enabled = AudioManager.toggleSound();
+      const btn = document.getElementById('soundToggleBtn');
+      btn.textContent = enabled ? '🔊' : '🔇';
+      if (enabled) {
+        AudioManager.playBonus();
+      }
+    };
+
+    // 新菜单界面逻辑
+    window.addEventListener('DOMContentLoaded', function() {
+      console.log('DOM content loaded, initializing menu...');
+      
+      (function() {
+        // 私有变量
+        let selectedMode = 'level';
+        let selectedDifficulty = 'normal';
+        let selectedControl = 'mouse';
+
+        console.log('Menu initialization started');
+
+        // 辅助函数
+        function getDifficultyLabel(diff) {
+          const labels = {
+            normal: '普通',
+            hard: '困难',
+            easy: '简单',
+            basic: '基础',
+            speed: '速度',
+            combo: '连击',
+            special: '特殊'
+          };
+          return labels[diff] || diff;
+        }
+
+        // 难度按钮选择
+        function updateDifficultyButtons(mode) {
+          console.log('Updating difficulty buttons for mode:', mode);
+          const difficultyConfigs = {
+            level: ['normal'],
+            endless: ['normal', 'hard'],
+            practice: ['basic', 'speed', 'combo', 'special'],
+            boss: ['easy', 'normal', 'hard']
+          };
+          
+          document.querySelectorAll('.mode-card').forEach(card => {
+            const cardMode = card.dataset.mode;
+            const diffContainer = card.querySelector('.mode-difficulty');
+            const difficulties = difficultyConfigs[cardMode] || ['normal'];
+            
+            // Boss模式特殊处理：不显示难度按钮（在Boss选择界面中选择）
+            if (cardMode === 'boss') {
+              return;
+            }
+            
+            // 清空并重新生成难度按钮
+            if (diffContainer) {
+              diffContainer.innerHTML = '';
+              difficulties.forEach(diff => {
+                const btn = document.createElement('button');
+                btn.className = 'diff-btn';
+                btn.dataset.diff = diff;
+                btn.textContent = getDifficultyLabel(diff);
+                
+                if (cardMode === mode && diff === selectedDifficulty) {
+                  btn.classList.add('active');
+                }
+                
+                btn.onclick = (e) => {
+                  e.stopPropagation();
+                  selectedDifficulty = diff;
+                  console.log('Difficulty selected:', diff);
+                  
+                  // 更新当前模式的难度按钮状态
+                  const currentCard = document.querySelector(`.mode-card[data-mode="${mode}"]`);
+                  currentCard.querySelectorAll('.diff-btn').forEach(b => b.classList.remove('active'));
+                  btn.classList.add('active');
+                };
+                
+                diffContainer.appendChild(btn);
+              });
+            }
+          });
+        }
+
+        // 初始化新菜单界面
+        function initNewMenu() {
+          console.log('Initializing new menu');
+          // 默认选中关卡模式
+          const defaultCard = document.querySelector('.mode-card[data-mode="level"]');
+          if (defaultCard) {
+            defaultCard.classList.add('selected');
+            console.log('Default card selected:', defaultCard);
+          }
+          
+          // 初始化难度按钮
+          updateDifficultyButtons('level');
+          
+          // 默认选中鼠标控制
+          const defaultControl = document.querySelector('.control-btn[data-control="mouse"]');
+          if (defaultControl) {
+            defaultControl.classList.add('active');
+            console.log('Default control selected:', defaultControl);
+          }
+          
+          console.log('New menu initialized successfully');
+        }
+
+        // 模式卡片选择
+        document.querySelectorAll('.mode-card').forEach(card => {
+          card.onclick = () => {
+            const mode = card.dataset.mode;
+            selectedMode = mode;
+            console.log('Mode selected:', mode);
+            
+            // 更新选中状态
+            document.querySelectorAll('.mode-card').forEach(c => c.classList.remove('selected'));
+            card.classList.add('selected');
+            
+            // 更新难度按钮显示
+            updateDifficultyButtons(mode);
+          };
+        });
+
+        // 操作方式选择
+        document.querySelectorAll('.control-btn').forEach(btn => {
+          btn.onclick = () => {
+            const control = btn.dataset.control;
+            selectedControl = control;
+            console.log('Control selected:', control);
+            
+            document.querySelectorAll('.control-btn').forEach(b => b.classList.remove('active'));
+            btn.classList.add('active');
+          };
+        });
+
+        // 开始游戏按钮
+        document.getElementById('startGameBtn').onclick = async () => {
+          console.log('Start game button clicked');
+          STATE.gameMode = selectedMode;
+          STATE.difficulty = selectedDifficulty;
+          console.log('Game starting with mode:', selectedMode, 'difficulty:', selectedDifficulty, 'control:', selectedControl);
+          
+          // Boss模式特殊处理：显示Boss选择界面
+          if (selectedMode === 'boss') {
+            console.log('Opening Boss selection modal');
+            document.getElementById('bossModal').classList.remove('hidden');
+            initBossSelection(); // 初始化Boss选择界面
+            return;
+          }
+          
+          if (selectedControl === 'camera') {
+            document.getElementById('loadingOverlay').classList.remove('hidden');
+            document.getElementById('loadingText').textContent = "正在初始化摄像头...";
+            
+            try {
+              await initVision();
+              document.getElementById('loadingText').textContent = "摄像头初始化成功！";
+              setTimeout(() => {
+                document.getElementById('loadingOverlay').classList.add('hidden');
+                startGameWithCountdown();
+              }, 1000);
+            } catch(e) {
+              document.getElementById('loadingText').textContent = "摄像头初始化失败";
+              setTimeout(() => {
+                document.getElementById('loadingOverlay').classList.add('hidden');
+                alert("无法启动摄像头: " + e);
+              }, 1500);
+            }
+          } else {
+            STATE.usingMouse = true;
+            ui.camStatus.textContent = "已禁用";
+            ui.camDot.className = "dot";
+            ui.inputSource.textContent = "鼠标/触控";
+            startGameWithCountdown();
+          }
+        };
+
+        // 历史记录面板
+        document.getElementById('historyBtn').onclick = () => {
+          console.log('History button clicked');
+          document.getElementById('historyPanel').classList.remove('hidden');
+        };
+
+        document.querySelectorAll('#historyPanel .btn-close').forEach(btn => {
+          btn.onclick = () => {
+            document.getElementById('historyPanel').classList.add('hidden');
+          };
+        });
+
+        // 游戏说明面板
+        document.getElementById('infoBtn').onclick = () => {
+          console.log('Info button clicked');
+          document.getElementById('infoPanel').classList.remove('hidden');
+        };
+
+        document.querySelectorAll('#infoPanel .btn-close').forEach(btn => {
+          btn.onclick = () => {
+            document.getElementById('infoPanel').classList.add('hidden');
+          };
+        });
+
+        // 初始化
+        initNewMenu();
+        console.log('Menu initialization completed');
+      })();
+    });
+
+    // 旧的模式选择逻辑（保留兼容性，但隐藏旧元素）
+    function safeHideElement(id) {
+      const element = document.getElementById(id);
+      if (element) {
+        element.style.display = 'none';
+      }
+    }
+    
+    function safeGetElement(id) {
+      return document.getElementById(id);
+    }
+    
+    // 隐藏旧元素
+    safeHideElement('modeLevelBtn');
+    safeHideElement('modeEndlessBtn');
+    safeHideElement('modePracticeBtn');
+    safeHideElement('modeBossBtn');
+    safeHideElement('difficultySelect');
+    safeHideElement('startCamBtn');
+    safeHideElement('startMouseBtn');
+
+    // 模式按钮事件处理
+    const modeLevelBtn = safeGetElement('modeLevelBtn');
+    if (modeLevelBtn) {
+      modeLevelBtn.onclick = () => {
+        STATE.gameMode = 'level';
+        modeLevelBtn.style.background = 'rgba(110,255,220,0.2)';
+        modeLevelBtn.style.borderColor = 'var(--ok)';
+        
+        const modeEndlessBtn = safeGetElement('modeEndlessBtn');
+        if (modeEndlessBtn) {
+          modeEndlessBtn.style.background = 'rgba(255,100,100,0.1)';
+          modeEndlessBtn.style.borderColor = 'rgba(255,100,100,0.3)';
+        }
+        
+        const modePracticeBtn = safeGetElement('modePracticeBtn');
+        if (modePracticeBtn) {
+          modePracticeBtn.style.background = 'rgba(100,200,255,0.1)';
+          modePracticeBtn.style.borderColor = 'rgba(100,200,255,0.3)';
+        }
+        
+        const modeBossBtn = safeGetElement('modeBossBtn');
+        if (modeBossBtn) {
+          modeBossBtn.style.background = 'rgba(255,150,50,0.1)';
+          modeBossBtn.style.borderColor = 'rgba(255,150,50,0.3)';
+        }
+        
+        safeHideElement('difficultySelect');
+      };
+    }
+
+    const modeEndlessBtn = safeGetElement('modeEndlessBtn');
+    if (modeEndlessBtn) {
+      modeEndlessBtn.onclick = () => {
+        STATE.gameMode = 'endless';
+        modeEndlessBtn.style.background = 'rgba(255,100,100,0.2)';
+        modeEndlessBtn.style.borderColor = 'var(--warn)';
+        
+        const modeLevelBtn = safeGetElement('modeLevelBtn');
+        if (modeLevelBtn) {
+          modeLevelBtn.style.background = 'rgba(110,255,220,0.1)';
+          modeLevelBtn.style.borderColor = 'rgba(110,255,220,0.3)';
+        }
+        
+        const modePracticeBtn = safeGetElement('modePracticeBtn');
+        if (modePracticeBtn) {
+          modePracticeBtn.style.background = 'rgba(100,200,255,0.1)';
+          modePracticeBtn.style.borderColor = 'rgba(100,200,255,0.3)';
+        }
+        
+        const modeBossBtn = safeGetElement('modeBossBtn');
+        if (modeBossBtn) {
+          modeBossBtn.style.background = 'rgba(255,150,50,0.1)';
+          modeBossBtn.style.borderColor = 'rgba(255,150,50,0.3)';
+        }
+        
+        const difficultySelect = safeGetElement('difficultySelect');
+        if (difficultySelect) {
+          difficultySelect.style.display = 'block';
+        }
+      };
+    }
+
+    const modePracticeBtn = safeGetElement('modePracticeBtn');
+    if (modePracticeBtn) {
+      modePracticeBtn.onclick = () => {
+        const practiceModal = safeGetElement('practiceModal');
+        if (practiceModal) {
+          practiceModal.classList.remove('hidden');
+        }
+      };
+    }
+
+    const modeBossBtn = safeGetElement('modeBossBtn');
+    if (modeBossBtn) {
+      modeBossBtn.onclick = () => {
+        const bossModal = safeGetElement('bossModal');
+        if (bossModal) {
+          bossModal.classList.remove('hidden');
+        }
+      };
+    }
+
+    // 难度按钮事件处理
+    const diffNormalBtn = safeGetElement('diffNormalBtn');
+    if (diffNormalBtn) {
+      diffNormalBtn.onclick = () => {
+        STATE.difficulty = 'normal';
+        diffNormalBtn.style.background = 'rgba(110,255,220,0.2)';
+        diffNormalBtn.style.borderColor = 'var(--ok)';
+        
+        const diffHardBtn = safeGetElement('diffHardBtn');
+        if (diffHardBtn) {
+          diffHardBtn.style.background = 'rgba(255,100,100,0.1)';
+          diffHardBtn.style.borderColor = 'rgba(255,100,100,0.3)';
+        }
+      };
+    }
+
+    const diffHardBtn = safeGetElement('diffHardBtn');
+    if (diffHardBtn) {
+      diffHardBtn.onclick = () => {
+        STATE.difficulty = 'hard';
+        diffHardBtn.style.background = 'rgba(255,100,100,0.2)';
+        diffHardBtn.style.borderColor = 'var(--warn)';
+        
+        const diffNormalBtn = safeGetElement('diffNormalBtn');
+        if (diffNormalBtn) {
+          diffNormalBtn.style.background = 'rgba(110,255,220,0.1)';
+          diffNormalBtn.style.borderColor = 'rgba(110,255,220,0.3)';
+        }
+      };
+    }
+
+    // 开始按钮事件处理
+    const startCamBtn = safeGetElement('startCamBtn');
+    if (startCamBtn) {
+      startCamBtn.onclick = async () => {
+        const loadingOverlay = safeGetElement('loadingOverlay');
+        const loadingText = safeGetElement('loadingText');
+        
+        if (loadingOverlay && loadingText) {
+          loadingOverlay.classList.remove('hidden');
+          loadingText.textContent = "正在初始化摄像头...";
+          
+          try {
+            await initVision();
+            loadingText.textContent = "摄像头初始化成功！";
+            setTimeout(() => {
+              loadingOverlay.classList.add('hidden');
+              startGameWithCountdown();
+            }, 1000);
+          } catch(e) {
+            loadingText.textContent = "摄像头初始化失败";
+            setTimeout(() => {
+              loadingOverlay.classList.add('hidden');
+              alert("无法启动摄像头: " + e);
+            }, 1500);
+          }
+        }
+      };
+    }
+
+    const startMouseBtn = safeGetElement('startMouseBtn');
+    if (startMouseBtn) {
+      startMouseBtn.onclick = () => {
+        // 仅鼠标模式，隐藏摄像头提示
+        ui.camStatus.textContent = "已禁用";
+        ui.camDot.className = "dot";
+        ui.inputSource.textContent = "鼠标/触控";
+        STATE.usingMouse = true;
+        startGameWithCountdown();
+      };
+    }
+
+    // 练习模式事件处理
+    const closePracticeBtn = safeGetElement('closePracticeBtn');
+    if (closePracticeBtn) {
+      closePracticeBtn.onclick = () => {
+        const practiceModal = safeGetElement('practiceModal');
+        if (practiceModal) {
+          practiceModal.classList.add('hidden');
+        }
+      };
+    }
+
+    const practiceBasicBtn = safeGetElement('practiceBasicBtn');
+    if (practiceBasicBtn) {
+      practiceBasicBtn.onclick = () => {
+        STATE.practiceMode.type = 'basic';
+        const practiceModal = safeGetElement('practiceModal');
+        if (practiceModal) {
+          practiceModal.classList.add('hidden');
+        }
+      };
+    }
+    
+    document.getElementById('practiceSpeedBtn').onclick = () => {
+      STATE.practiceMode.type = 'speed';
+      document.getElementById('practiceModal').classList.add('hidden');
+      STATE.gameMode = 'practice';
+      document.getElementById('modePracticeBtn').style.background = 'rgba(100,200,255,0.2)';
+      document.getElementById('modePracticeBtn').style.borderColor = '#64c8ff';
+      startGameWithCountdown();
+    };
+    
+    document.getElementById('practiceComboBtn').onclick = () => {
+      STATE.practiceMode.type = 'combo';
+      document.getElementById('practiceModal').classList.add('hidden');
+      STATE.gameMode = 'practice';
+      document.getElementById('modePracticeBtn').style.background = 'rgba(100,200,255,0.2)';
+      document.getElementById('modePracticeBtn').style.borderColor = '#64c8ff';
+      startGameWithCountdown();
+    };
+    
+    document.getElementById('practiceSpecialBtn').onclick = () => {
+      STATE.practiceMode.type = 'special';
+      document.getElementById('practiceModal').classList.add('hidden');
+      STATE.gameMode = 'practice';
+      document.getElementById('modePracticeBtn').style.background = 'rgba(100,200,255,0.2)';
+      document.getElementById('modePracticeBtn').style.borderColor = '#64c8ff';
+      startGameWithCountdown();
+    };
+    
+    document.getElementById('practiceCustomBtn').onclick = () => {
+      document.getElementById('customPracticeSettings').style.display = 'block';
+    };
+    
+    document.getElementById('practiceSpeed').oninput = (e) => {
+      STATE.practiceMode.speed = parseFloat(e.target.value);
+      document.getElementById('practiceSpeedValue').textContent = e.target.value + 'x';
+    };
+    
+    document.getElementById('practiceDensity').oninput = (e) => {
+      STATE.practiceMode.density = parseFloat(e.target.value);
+      document.getElementById('practiceDensityValue').textContent = e.target.value + 'x';
+    };
+    
+    document.getElementById('practiceSpecial').onchange = (e) => {
+      STATE.practiceMode.special = e.target.value;
+    };
+    
+    document.getElementById('startPracticeBtn').onclick = () => {
+      STATE.practiceMode.type = 'custom';
+      document.getElementById('practiceModal').classList.add('hidden');
+      STATE.gameMode = 'practice';
+      document.getElementById('modePracticeBtn').style.background = 'rgba(100,200,255,0.2)';
+      document.getElementById('modePracticeBtn').style.borderColor = '#64c8ff';
+      startGameWithCountdown();
+    };
+    
+    // Boss模式事件处理
+    document.getElementById('closeBossBtn').onclick = () => {
+      document.getElementById('bossModal').classList.add('hidden');
+    };
+    
+    let selectedBoss = 'watermelon';
+    let selectedBossDifficulty = 'normal';
+    
+    // Boss选择按钮事件
+    document.getElementById('bossWatermelonBtn').onclick = () => {
+      selectedBoss = 'watermelon';
+      highlightBossButton('bossWatermelonBtn');
+    };
+    
+    document.getElementById('bossPineappleBtn').onclick = () => {
+      selectedBoss = 'pineapple';
+      highlightBossButton('bossPineappleBtn');
+    };
+    
+    document.getElementById('bossRainbowBtn').onclick = () => {
+      selectedBoss = 'rainbow';
+      highlightBossButton('bossRainbowBtn');
+    };
+    
+    document.getElementById('bossIceBtn').onclick = () => {
+      selectedBoss = 'ice';
+      highlightBossButton('bossIceBtn');
+    };
+    
+    document.getElementById('bossFinalBtn').onclick = () => {
+      selectedBoss = 'final';
+      highlightBossButton('bossFinalBtn');
+    };
+    
+    function highlightBossButton(btnId) {
+      const buttons = ['bossWatermelonBtn', 'bossPineappleBtn', 'bossRainbowBtn', 'bossIceBtn', 'bossFinalBtn'];
+      buttons.forEach(id => {
+        document.getElementById(id).style.background = 'rgba(255,255,255,0.1)';
+      });
+      document.getElementById(btnId).style.background = 'rgba(255,150,50,0.3)';
+    }
+    
+    // Boss难度选择按钮事件
+    document.getElementById('bossDiffEasyBtn').onclick = () => {
+      selectedBossDifficulty = 'easy';
+      highlightBossDiffButton('bossDiffEasyBtn');
+    };
+    
+    document.getElementById('bossDiffNormalBtn').onclick = () => {
+      selectedBossDifficulty = 'normal';
+      highlightBossDiffButton('bossDiffNormalBtn');
+    };
+    
+    document.getElementById('bossDiffHardBtn').onclick = () => {
+      selectedBossDifficulty = 'hard';
+      highlightBossDiffButton('bossDiffHardBtn');
+    };
+    
+    function highlightBossDiffButton(btnId) {
+      const buttons = ['bossDiffEasyBtn', 'bossDiffNormalBtn', 'bossDiffHardBtn'];
+      buttons.forEach(id => {
+        document.getElementById(id).style.background = 'rgba(255,255,255,0.1)';
+      });
+      document.getElementById(btnId).style.background = 'rgba(255,150,50,0.3)';
+    }
+    
+    // 初始化Boss选择界面的默认高亮
+    function initBossSelection() {
+      highlightBossButton('bossWatermelonBtn');
+      highlightBossDiffButton('bossDiffNormalBtn');
+    }
+    
+    document.getElementById('startBossBtn').onclick = async () => {
+      STATE.bossMode.currentBoss = selectedBoss;
+      STATE.bossMode.difficulty = selectedBossDifficulty;
+      STATE.gameMode = 'boss';
+      document.getElementById('bossModal').classList.add('hidden');
+      
+      // 直接从DOM中获取当前选择的控制方式
+      const selectedControlBtn = document.querySelector('.control-btn.active');
+      const selectedControl = selectedControlBtn ? selectedControlBtn.dataset.control : 'mouse';
+      
+      console.log('Starting Boss battle with:', selectedBoss, 'difficulty:', selectedBossDifficulty, 'control:', selectedControl);
+      
+      if (selectedControl === 'camera') {
+        document.getElementById('loadingOverlay').classList.remove('hidden');
+        document.getElementById('loadingText').textContent = "正在初始化摄像头...";
+        
+        try {
+          await initVision();
+          document.getElementById('loadingText').textContent = "摄像头初始化成功！";
+          setTimeout(() => {
+            document.getElementById('loadingOverlay').classList.add('hidden');
+            startGameWithCountdown();
+          }, 1000);
+        } catch(e) {
+          document.getElementById('loadingText').textContent = "摄像头初始化失败";
+          setTimeout(() => {
+            document.getElementById('loadingOverlay').classList.add('hidden');
+            alert("无法启动摄像头: " + e);
+          }, 1500);
+        }
+      } else {
+        STATE.usingMouse = true;
+        ui.camStatus.textContent = "已禁用";
+        ui.camDot.className = "dot";
+        ui.inputSource.textContent = "鼠标/触控";
+        startGameWithCountdown();
+      }
+    };
+    
+    function startGameWithCountdown() {
+      // 初始化音频管理器
+      AudioManager.init();
+      
+      // 显示倒计时
+      const countdownOverlay = document.getElementById('countdownOverlay');
+      const countdownNumber = document.getElementById('countdownNumber');
+      countdownOverlay.classList.remove('hidden');
+      
+      let count = 3;
+      countdownNumber.textContent = count;
+      // 播放第一个倒计时音效
+      AudioManager.playTone(800, 0.1);
+      
+      const countdownInterval = setInterval(() => {
+        count--;
+        if (count > 0) {
+          countdownNumber.textContent = count;
+          // 播放倒计时音效，音调逐渐降低
+          AudioManager.playTone(800 - (3 - count) * 200, 0.1);
+        } else {
+          clearInterval(countdownInterval);
+          countdownOverlay.classList.add('hidden');
+          // 播放开始音效
+          AudioManager.playBonus();
+          startGameCommon();
+        }
+      }, 1000);
+    }
+    
+    document.getElementById('restartBtn').onclick = () => {
+      ui.gameOver.style.display = 'none';
+      startGameWithCountdown();
+    };
+    
+    // ==========================================
+    // 5. 设置界面事件监听器
+    // ==========================================
+    
+    // 初始化设置管理器
+    SettingsManager.init();
+    
+    // 设置按钮点击事件
+    document.getElementById('settingsBtn').onclick = () => {
+      const settingsModal = document.getElementById('settingsModal');
+      settingsModal.classList.remove('hidden');
+      // 使用setTimeout确保元素显示后再添加show类，触发过渡效果
+      setTimeout(() => {
+        settingsModal.classList.add('show');
+      }, 10);
+      SettingsManager.updateUI();
+    };
+    
+    // 关闭设置按钮点击事件
+    document.getElementById('closeSettingsBtn').onclick = () => {
+      const settingsModal = document.getElementById('settingsModal');
+      settingsModal.classList.remove('show');
+      // 等待过渡效果完成后再添加hidden类
+      setTimeout(() => {
+        settingsModal.classList.add('hidden');
+      }, 300);
+    };
+    
+    // 保存设置按钮点击事件
+    document.getElementById('saveSettingsBtn').onclick = () => {
+      // 收集所有设置值
+      SettingsManager.set('volume', parseInt(document.getElementById('volumeSlider').value));
+      SettingsManager.set('graphicsQuality', document.getElementById('graphicsQuality').value);
+      SettingsManager.set('particleEffects', document.getElementById('particleEffects').value);
+      SettingsManager.set('controlScheme', document.getElementById('controlScheme').value);
+      SettingsManager.set('sensitivity', parseInt(document.getElementById('sensitivity').value));
+      SettingsManager.set('autoStart', document.getElementById('autoStart').checked);
+      SettingsManager.set('showFPS', document.getElementById('showFPS').checked);
+      
+      // 保存设置
+      SettingsManager.save();
+      
+      // 关闭设置界面
+      const settingsModal = document.getElementById('settingsModal');
+      settingsModal.classList.remove('show');
+      setTimeout(() => {
+        settingsModal.classList.add('hidden');
+      }, 300);
+      
+      // 播放保存音效
+      AudioManager.playBonus();
+    };
+    
+    // 重置设置按钮点击事件
+    document.getElementById('resetSettingsBtn').onclick = () => {
+      SettingsManager.reset();
+      AudioManager.playTone(300, 0.1);
+    };
+    
+    // 音量滑块变化事件
+    document.getElementById('volumeSlider').oninput = (e) => {
+      const value = e.target.value;
+      document.getElementById('volumeValue').textContent = `${value}%`;
+      // 实时预览音量变化
+      if (AudioManager) {
+        AudioManager.setVolume(value / 100);
+      }
+    };
+    
+    // 灵敏度滑块变化事件
+    document.getElementById('sensitivity').oninput = (e) => {
+      const value = e.target.value;
+      document.getElementById('sensitivityValue').textContent = value;
+    };
+
+  </script>
+</body>
+</html>
